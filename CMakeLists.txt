@@ -1,3 +1,19 @@
+# NOLF2-pi5 — native Raspberry Pi 5 / ARM64 Linux source port
+#
+# This top-level CMake file is the original upstream LithTech build entry
+# point, retained for compatibility with the legacy platform configurations.
+# It is not the supported Raspberry Pi build entry point.
+#
+# For Raspberry Pi OS Bookworm (64-bit), configure linuxbuild/ instead:
+#   CC=clang-14 CXX=clang++-14 cmake -S linuxbuild -B build-rpi5-clang14 \
+#       -G Ninja -DCMAKE_BUILD_TYPE=Release \
+#       -DCMAKE_C_FLAGS=-mcpu=cortex-a76 -DCMAKE_CXX_FLAGS=-mcpu=cortex-a76
+#   cmake --build build-rpi5-clang14 --parallel 4
+#
+# The Linux build uses SDL2, desktop OpenGL (Mesa/V3D), FreeType and mpg123.
+# Clang 14 or 16 is supported. See README.md for dependencies, the required
+# retail game data, launch instructions, and experimental port features.
+
 cmake_minimum_required (VERSION 3.5)
 project (Lithtech)
 
