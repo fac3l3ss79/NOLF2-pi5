@@ -3,7 +3,11 @@
 
 #include "StdAfx.h"
 #include "AnimationLex.h"
+#ifdef LT_LINUX_PORT
+#include "AnimationTokens.h"
+#else
 #include "AnimationLexSymbols.h"
+#endif
 #include "AnimationParse.h"
 
 using namespace Animation;
@@ -37,7 +41,7 @@ SET_NOT			"!"
 {PROPERTIES}		{ 								return PROPERTIES;		}
 {ANIMATIONS}		{ 								return ANIMATIONS;		}
 {TRANSITIONS}		{								return TRANSITIONS;		}
-{STRING}			{ g_Lex.HandleString();			return STRING;			}
+{STRING}			{ if(yyleng>=sizeof(yyanimationlval.szString)) return ERROR_TOKEN; g_Lex.HandleString();			return STRING;			}
 {BRACE_LEFT}		{								return BRACE_LEFT;		}
 {BRACE_RIGHT}		{								return BRACE_RIGHT;		}
 {COMMA}				{								return COMMA;			}
@@ -114,11 +118,11 @@ LTBOOL CAnimationLex::Lex(const char* szFile)
 	}
 
 	yyanimation_scan_buffer(pData, uLen+2);
-	yyanimationparse();
-
-	debug_deletea(pData);
+	int parseResult = yyanimationparse();
+    yy_delete_buffer(YY_CURRENT_BUFFER);
+    debug_deletea(pData);
 
 	pDStream->Release();
 
-	return LTTRUE;
+	return parseResult == 0 ? LTTRUE : LTFALSE;
 }

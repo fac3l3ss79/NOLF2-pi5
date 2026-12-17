@@ -48,8 +48,13 @@
 #include "iltclient.h"
 #include "iltstream.h"
 
+#ifdef LT_LINUX_PORT
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#else
 #include <CoreText/CoreText.h>
 #include <CoreGraphics/CoreGraphics.h>
+#endif
 #include <math.h>
 #include <vector>
 
@@ -78,6 +83,37 @@ static inline int glyph_PowerOfTwo(int nValue)
 // InstalledFontFace — owns the CTFont built from the TTF bytes.
 // (The GDI version installed the face; we keep it process-local.)
 // -------------------------------------------------------------------
+#ifdef LT_LINUX_PORT
+class InstalledFontFace {
+    FT_Library lib = nullptr;
+    FT_Face face = nullptr;
+    std::vector<uint8> data;
+public:
+    ~InstalledFontFace(){ if(face) FT_Done_Face(face); if(lib) FT_Done_FreeType(lib); }
+    bool Init(const char* file,const char* name,int height,LTFontParams*) {
+        if(FT_Init_FreeType(&lib)) return false;
+        if(file && *file && ilt_client) {
+            ILTStream* stream=nullptr;
+            if(ilt_client->OpenFile(file,&stream)==LT_OK && stream) {
+                uint32 len=0; stream->GetLen(&len);
+                if(len && len<64u*1024u*1024u) {
+                    data.resize(len);
+                    if(stream->Read(data.data(),len)==LT_OK)
+                        FT_New_Memory_Face(lib,data.data(),len,0,&face);
+                }
+                stream->Release();
+            }
+        }
+        if(!face) {
+            const char* fallback=getenv("LT_FALLBACK_FONT");
+            if(!fallback) fallback="/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+            if(FT_New_Face(lib,fallback,0,&face)) return false;
+        }
+        return FT_Set_Pixel_Sizes(face,0,height)==0;
+    }
+    FT_Face GetFace() const { return face; }
+};
+#else
 class InstalledFontFace
 {
 public:
@@ -177,6 +213,8 @@ private:
 	int       m_nHeight;
 };
 
+#endif
+
 // -------------------------------------------------------------------
 // CUIVectorFont
 // -------------------------------------------------------------------
@@ -262,6 +300,36 @@ bool CUIVectorFont::CreateFontTextureAndTable(InstalledFontFace& installedFontFa
 	if (!pszChars || !pszChars[0])
 		return false;
 
+#ifdef LT_LINUX_PORT
+    FT_Face face=installedFontFace.GetFace();
+    if(!face) return false;
+    const int nLen=strlen(pszChars);
+    int asc=(face->size->metrics.ascender+63)/64;
+    int desc=(-face->size->metrics.descender+63)/64;
+    int nFontHeight=asc+desc;
+    std::vector<int> aGlyphW(nLen),aGlyphH(nLen), aCellOffY(nLen), aLeft(nLen), aAdvance(nLen);
+    int maxW=1;
+    int nRowPitch=nFontHeight+4;
+    for(int i=0;i<nLen;++i) {
+        if(FT_Load_Char(face,(uint8)pszChars[i],FT_LOAD_RENDER)) { aGlyphW[i]=1; continue; }
+        auto g=face->glyph;
+        aLeft[i]=g->bitmap_left>0?g->bitmap_left:0;
+        aAdvance[i]=(g->advance.x+63)/64;
+        aGlyphW[i]=aLeft[i]+g->bitmap.width;
+        if(aGlyphW[i]<aAdvance[i]) aGlyphW[i]=aAdvance[i];
+        if(aGlyphW[i]<1) aGlyphW[i]=1;
+        aGlyphH[i]=g->bitmap.rows;
+        aCellOffY[i]=asc-g->bitmap_top;
+        if(aCellOffY[i]<0) aCellOffY[i]=0;
+        if(aCellOffY[i]+aGlyphH[i]+kCharSpacing>nRowPitch) nRowPitch=aCellOffY[i]+aGlyphH[i]+kCharSpacing;
+        if(aGlyphW[i]>maxW) maxW=aGlyphW[i];
+    }
+    int nTexWidth=glyph_PowerOfTwo((int)sqrt((float)((maxW+kCharSpacing)*nLen*nRowPitch))+2);
+    if(nTexWidth<=maxW+kCharSpacing) nTexWidth=glyph_PowerOfTwo(maxW+kCharSpacing+1);
+    int nx=0,ny=nRowPitch;
+    for(int i=0;i<nLen;++i){ int step=aGlyphW[i]+kCharSpacing; if(nx+step>=nTexWidth){nx=0;ny+=nRowPitch;} nx+=step; }
+    int nTexHeight=glyph_PowerOfTwo(ny);
+#else
 	CTFontRef pFont = installedFontFace.GetCTFont();
 	if (!pFont)
 		return false;
@@ -353,6 +421,8 @@ bool CUIVectorFont::CreateFontTextureAndTable(InstalledFontFace& installedFontFa
 	}
 	int nTexHeight = glyph_PowerOfTwo(nRawHeight);
 
+#endif
+
 	// --- Allocate outputs ---------------------------------------------------
 	// ZERO the table: the layout code (cuiformattedpolystring_impl) reads
 	// pFontTable[cidx*3] as a character width for every glyph the font map
@@ -382,6 +452,35 @@ bool CUIVectorFont::CreateFontTextureAndTable(InstalledFontFace& installedFontFa
 	for (int i = 0; i < nPixelDataSize; i += 2)
 		*(uint16*)&aPixelData[i] = 0x0FFF;
 
+#ifdef LT_LINUX_PORT
+    int x=0,y=0,total=0;
+    for(int i=0;i<nLen;++i) {
+        int step=aGlyphW[i]+kCharSpacing;
+        if(x+step>=nTexWidth){x=0;y+=nRowPitch;}
+        if(m_pFontMap) m_pFontMap[(uint8)pszChars[i]]=i;
+        m_pFontTable[i*3]=step; m_pFontTable[i*3+1]=x; m_pFontTable[i*3+2]=y;
+        if(!FT_Load_Char(face,(uint8)pszChars[i],FT_LOAD_RENDER)) {
+            const FT_Bitmap& bm=face->glyph->bitmap;
+            for(unsigned r=0;r<bm.rows;++r){
+                int destY=y+aCellOffY[i]+r;
+                if(destY>=nTexHeight) break;
+                const unsigned char* src=bm.buffer+(bm.pitch>=0?r:bm.rows-1-r)*abs(bm.pitch);
+                for(unsigned c=0;c<bm.width;++c){
+                    int destX=x+aLeft[i]+c;
+                    if(destX>=nTexWidth) break;
+                    uint8 alpha=bm.pixel_mode==FT_PIXEL_MODE_GRAY?src[c]:(bm.pixel_mode==FT_PIXEL_MODE_MONO?(src[c/8]&(0x80>>(c%8))?255:0):0);
+                    uint16* dst=(uint16*)&aPixelData[(size_t)destY*nPitch+destX*2];
+                    *dst=0x0fff|((alpha>>4)<<12);
+                }
+            }
+        }
+        total+=aAdvance[i]; x+=step;
+    }
+    m_DefaultCharScreenWidth=FT_Load_Char(face,' ',FT_LOAD_DEFAULT)?nFontHeight/4:(face->glyph->advance.x+63)/64;
+    m_DefaultCharScreenHeight=nFontHeight;
+    m_DefaultVerticalSpacing=(uint32)(nFontHeight/4.0f+0.5f);
+    m_CharTexWidth=nLen?total/nLen:0; m_CharTexHeight=nFontHeight;
+#else
 	// Scratch 8-bit grayscale surface, one glyph at a time.
 	const int nScratchW = nMaxGlyphW + 2;
 	const int nScratchH = nMaxGlyphH + 2;
@@ -481,6 +580,8 @@ bool CUIVectorFont::CreateFontTextureAndTable(InstalledFontFace& installedFontFa
 		m_CharTexWidth  = (uint8)(nLen ? (fTotalAdvance / nLen + 0.5f) : 0);
 		m_CharTexHeight = (uint8)nFontHeight;
 	}
+
+#endif
 
 	// --- Upload --------------------------------------------------------------
 	pTexInterface->CreateTextureFromData(m_Texture, TEXTURETYPE_ARGB4444,

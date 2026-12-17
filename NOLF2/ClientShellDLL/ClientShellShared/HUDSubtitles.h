@@ -49,6 +49,8 @@ protected:
 	uint8		m_nBaseFontSize;		// The font size before scaling
 	uint32		m_nTextColor;
 	float		m_fScale;
+	float		m_fScaleY;
+	bool		m_bCinematicLayout;
 	float		m_fElapsedTime;			// The amount of time that has elapsed while this subtitle is displayed
 	LTBOOL		m_bVisible;
 

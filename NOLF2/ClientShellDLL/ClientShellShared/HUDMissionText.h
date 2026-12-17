@@ -53,6 +53,7 @@ protected:
 	uint8		m_nBaseFontSize;		// The font size before scaling
 	uint32		m_nTextColor;
 	float		m_fScale;
+	float		m_fScaleY;
 	LTBOOL		m_bVisible;
 	uint16		m_nWidth;
 

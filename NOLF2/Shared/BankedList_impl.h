@@ -24,7 +24,7 @@ private:
     friend class t_Parent::t_Iter;
 #else
     friend t_Parent;
-    friend t_Parent::t_Iter;
+    friend typename t_Parent::t_Iter;
 #endif
 
 	// Is this bank currently full?

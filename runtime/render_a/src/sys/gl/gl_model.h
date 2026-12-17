@@ -50,6 +50,7 @@ void GLObjectList_Draw(LTObject **ppObjects, int nCount);
 
 // Per-scene bookkeeping (the LT_TRACE_UI frame counter). Call once per scene.
 void GLModel_BeginSceneFrame(void);
+void GLModel_SetSceneHook(ModelHookFn pHook, void *pUser, const LTVector &add);
 
 // ★ Recompute every ATTACHED object's transform from its parent, for EVERY
 // object type — not just models. Call once per scene, BEFORE any draw pass.

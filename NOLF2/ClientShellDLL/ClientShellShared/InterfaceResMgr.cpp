@@ -606,3 +606,59 @@ HTEXTURE CInterfaceResMgr::GetTexture(const char *szTexName)
 
 	return hTex;
 }
+
+
+// The loading and postload screens must use exactly the same presentation box.
+void CInterfaceResMgr::GetLoadingBox(float &left, float &top, float &scale)
+{
+	const float w = (float)GetScreenWidth();
+	const float h = (float)GetScreenHeight();
+	if (w <= 0.0f || h <= 0.0f)
+	{
+		left = top = 0.0f;
+		scale = 1.0f;
+		return;
+	}
+	const float sx = w / 640.0f;
+	const float sy = h / 480.0f;
+	scale = sx < sy ? sx : sy;
+	left = (w - 640.0f * scale) * 0.5f;
+	top = (h - 480.0f * scale) * 0.5f;
+}
+
+void CInterfaceResMgr::DrawLoadingMargins()
+{
+	float left, top, scale;
+	GetLoadingBox(left, top, scale);
+	if (left <= 0.0f && top <= 0.0f)
+		return;
+
+	const float w = (float)GetScreenWidth();
+	const float h = (float)GetScreenHeight();
+	g_pDrawPrim->SetTransformType(DRAWPRIM_TRANSFORM_SCREEN);
+	g_pDrawPrim->SetZBufferMode(DRAWPRIM_NOZ);
+	g_pDrawPrim->SetClipMode(DRAWPRIM_NOCLIP);
+	g_pDrawPrim->SetFillMode(DRAWPRIM_FILL);
+	g_pDrawPrim->SetColorOp(DRAWPRIM_NOCOLOROP);
+	g_pDrawPrim->SetAlphaTestMode(DRAWPRIM_NOALPHATEST);
+	g_pDrawPrim->SetAlphaBlendMode(DRAWPRIM_NOBLEND);
+	g_pDrawPrim->SetTexture(LTNULL);
+
+	LTPoly_GT4 bar;
+	memset(&bar, 0, sizeof(bar));
+	g_pDrawPrim->SetRGBA(&bar, 0xFFFFBE13);
+	if (left > 0.0f)
+	{
+		g_pDrawPrim->SetXYWH(&bar, 0.0f, 0.0f, left, h);
+		g_pDrawPrim->DrawPrim(&bar);
+		g_pDrawPrim->SetXYWH(&bar, w - left, 0.0f, left, h);
+		g_pDrawPrim->DrawPrim(&bar);
+	}
+	if (top > 0.0f)
+	{
+		g_pDrawPrim->SetXYWH(&bar, 0.0f, 0.0f, w, top);
+		g_pDrawPrim->DrawPrim(&bar);
+		g_pDrawPrim->SetXYWH(&bar, 0.0f, h - top, w, top);
+		g_pDrawPrim->DrawPrim(&bar);
+	}
+}

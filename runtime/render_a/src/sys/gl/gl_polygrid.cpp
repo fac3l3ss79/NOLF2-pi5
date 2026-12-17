@@ -27,7 +27,11 @@
 #include "gl_texture.h"
 #include "gl_worlddata.h"    // GLWorld_ApplyObjectFog / GLWorld_RestoreSceneFog
 #include "gl_polygrid.h"
+#ifdef LT_LINUX_PORT
+#include <GL/gl.h>
+#else
 #include <OpenGL/gl.h>
+#endif
 #include <stdio.h>
 #include <vector>
 

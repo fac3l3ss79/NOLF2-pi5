@@ -182,6 +182,34 @@ namespace
 	KeystrokeList g_keys;
 
 	bool g_bLockPopup = true;
+#if defined(LT_LINUX_PORT)
+	// SDL's gameplay button state and UI mouse events are separate. A
+	// release can arrive in the popup for the very press that opened it.
+	// Arm dismissal only with a new down event delivered to GS_POPUP.
+	bool g_bPopupMouseArmed[2] = { false, false };
+
+	void ResetPopupMouseClicks()
+	{
+		g_bPopupMouseArmed[0] = g_bPopupMouseArmed[1] = false;
+	}
+
+	void ArmPopupMouseClick(unsigned int nButton)
+	{
+		g_bPopupMouseArmed[nButton] = true;
+	}
+
+	bool TakePopupMouseClick(unsigned int nButton)
+	{
+		const bool bArmed = g_bPopupMouseArmed[nButton];
+		g_bPopupMouseArmed[nButton] = false;
+		if (getenv("LT_TRACE_POPUP"))
+			fprintf(stderr, "[popup] %s button up: %s\n",
+				nButton == 0 ? "left" : "right",
+				bArmed ? "new click, close" : "opening release, stay open");
+		return bArmed;
+	}
+#endif
+
 
 	CTimer g_SplashScreenTimer;
 }
@@ -955,12 +983,30 @@ LTBOOL CInterfaceMgr::Update()
 //
 // ----------------------------------------------------------------------- //
 
-LTBOOL CInterfaceMgr::DrawSFX()
+LTBOOL CInterfaceMgr::DrawSFX(bool bLoadingLayout)
 {
+	// The early OpenGL port keeps both interface FOVs fixed. Adjust the
+	// projection only for the loading artwork so it matches the 4:3 box.
+	float oldX = 0.0f, oldY = 0.0f;
+	const bool bAdjust = bLoadingLayout && m_hInterfaceCamera;
+	if (bAdjust)
+	{
+		g_pLTClient->GetCameraFOV(m_hInterfaceCamera, &oldX, &oldY);
+		float left, top, scale;
+		g_pInterfaceResMgr->GetLoadingBox(left, top, scale);
+		const float sx = (float)g_pInterfaceResMgr->GetScreenWidth() / 640.0f;
+		const float sy = (float)g_pInterfaceResMgr->GetScreenHeight() / 480.0f;
+		if (sx > 0.0f && sy > 0.0f && scale > 0.0f)
+			g_pLTClient->SetCameraFOV(m_hInterfaceCamera,
+				2.0f * (float)atan(tan(oldX * 0.5f) * sx / scale),
+				2.0f * (float)atan(tan(oldY * 0.5f) * sy / scale));
+	}
     LTFLOAT fApplySun = g_vtModelApplySun.GetFloat();
 	g_vtModelApplySun.SetFloat(0.0f);
 	UpdateInterfaceSFX();
 	g_vtModelApplySun.SetFloat(fApplySun);
+	if (bAdjust)
+		g_pLTClient->SetCameraFOV(m_hInterfaceCamera, oldX, oldY);
 
 	return LTTRUE;
 }
@@ -993,7 +1039,7 @@ void CInterfaceMgr::UpdateScreenState()
 	{
 		g_pLTClient->Start3D();
 
-		DrawSFX();
+		DrawSFX(GetScreenMgr()->GetCurrentScreenID() == SCREEN_ID_POSTLOAD);
 
 		g_pLTClient->StartOptimized2D();
 		m_InterfaceResMgr.DrawScreen();
@@ -2942,6 +2988,12 @@ LTBOOL CInterfaceMgr::OnKeyDown(int key, int rep)
 
 		case GS_POPUP :
 		{
+#if defined(LT_LINUX_PORT)
+			// SDL reports repeated key-downs with rep=1. A held Use key
+			// must not dismiss the document it has just opened.
+			if (rep != 0)
+				return LTTRUE;
+#endif
 			if(m_PopupText.IsVisible())
 			{
 				KeystrokeList::iterator iter = g_keys.begin();
@@ -2952,6 +3004,9 @@ LTBOOL CInterfaceMgr::OnKeyDown(int key, int rep)
 
 				
 			}
+#if defined(LT_LINUX_PORT)
+			return LTTRUE;
+#endif
 		}
 		break;
 
@@ -3584,6 +3639,9 @@ LTBOOL CInterfaceMgr::PrePopupState(GameState eCurState)
 		SetHUDRenderLevel(kHUDRenderNone);
 	}
 
+#if defined(LT_LINUX_PORT)
+	ResetPopupMouseClicks();
+#endif
 	g_keys.clear();
 	for (int k = 0; k < 256; k++)
 	{
@@ -4421,11 +4479,17 @@ void CInterfaceMgr::OnLButtonUp(int x, int y)
 		} break;
 	case GS_POPUP:
 		{
+#if defined(LT_LINUX_PORT)
+			const bool bDismiss = TakePopupMouseClick(0);
+			if (bDismiss && m_PopupText.IsVisible())
+				m_PopupText.Close();
+#else
 			if(m_PopupText.IsVisible() && !g_bLockPopup)
 			{
 				m_PopupText.Close();
 			}
 			g_bLockPopup = false;
+#endif
 		} break;
 	}
 }
@@ -4443,6 +4507,11 @@ void CInterfaceMgr::OnLButtonDown(int x, int y)
 	}
 	switch (m_eGameState)
 	{
+#if defined(LT_LINUX_PORT)
+		case GS_POPUP:
+			ArmPopupMouseClick(0);
+			break;
+#endif
 		case GS_SCREEN:
 		{
 			GetScreenMgr( )->OnLButtonDown(x,y);
@@ -4492,6 +4561,11 @@ void CInterfaceMgr::OnLButtonDblClick(int x, int y)
 	}
 	switch (m_eGameState)
 	{
+#if defined(LT_LINUX_PORT)
+		case GS_POPUP:
+			ArmPopupMouseClick(0);
+			break;
+#endif
 		case GS_SCREEN:
 		{
 			GetScreenMgr( )->OnLButtonDblClick(x,y);
@@ -4528,11 +4602,17 @@ void CInterfaceMgr::OnRButtonUp(int x, int y)
 
 		case GS_POPUP:
 		{
+#if defined(LT_LINUX_PORT)
+			const bool bDismiss = TakePopupMouseClick(1);
+			if (bDismiss && m_PopupText.IsVisible())
+				m_PopupText.Close();
+#else
 			if(m_PopupText.IsVisible() && !g_bLockPopup)
 			{
 				m_PopupText.Close();
 			}
 			g_bLockPopup = false;
+#endif
 		} break;
 	}
 
@@ -4551,6 +4631,11 @@ void CInterfaceMgr::OnRButtonDown(int x, int y)
 	}
 	switch (m_eGameState)
 	{
+#if defined(LT_LINUX_PORT)
+		case GS_POPUP:
+			ArmPopupMouseClick(1);
+			break;
+#endif
 		case GS_SCREEN:
 		{
 			GetScreenMgr( )->OnRButtonDown(x,y);
@@ -4599,6 +4684,11 @@ void CInterfaceMgr::OnRButtonDblClick(int x, int y)
 	}
 	switch (m_eGameState)
 	{
+#if defined(LT_LINUX_PORT)
+		case GS_POPUP:
+			ArmPopupMouseClick(1);
+			break;
+#endif
 		case GS_SCREEN:
 		{
 			GetScreenMgr( )->OnRButtonDblClick(x,y);

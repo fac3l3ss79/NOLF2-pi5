@@ -36,6 +36,7 @@ typedef struct MsgCreate_t
 		fFadeDur  = 0.0f;
 		nWidth	  = 640;
 		bDropShadow = true;
+		bUseScreenRatios = false;
 
 	};
 
@@ -51,6 +52,7 @@ typedef struct MsgCreate_t
 		fFadeDur  = cOther.fFadeDur;
 		nWidth	  = cOther.nWidth;
 		bDropShadow = cOther.bDropShadow;
+		bUseScreenRatios = cOther.bUseScreenRatios;
 		return *this;
 	}
 
@@ -66,6 +68,7 @@ typedef struct MsgCreate_t
 	float 				fFadeDur;
 	uint16				nWidth;
 	bool				bDropShadow;
+	bool				bUseScreenRatios;
 
 } MsgCreate;
 
@@ -92,6 +95,7 @@ public:
 	virtual void Update();
 
 	virtual uint16	GetHeight() {return m_nHeight;}
+	virtual uint16	GetBaseHeight();
 	virtual uint16	GetWidth() {return m_nWidth;}
 
 protected:
@@ -128,6 +132,8 @@ protected:
 	float		m_fAlpha;
 
 	bool		m_bDropShadow;
+	bool		m_bUseScreenRatios;
+	float		m_fScaleY;
 
 	MsgJustification	m_eJustify;
 };

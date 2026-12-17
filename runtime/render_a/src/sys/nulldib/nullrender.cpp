@@ -15,7 +15,11 @@
 // macOS: this "null" renderer is the seed of the real GL renderer (Phase 2). It
 // draws into the Cocoa NSOpenGLContext via the LTMacWin_* C ABI instead of the
 // Win32 GDI/DIB path used elsewhere in this file.
+#ifdef LT_LINUX_PORT
+#include <GL/gl.h>
+#else
 #include <OpenGL/gl.h>
+#endif
 #include <stdio.h>
 #include <math.h>
 #include <sys/time.h>   // gettimeofday (FPS counter)
@@ -365,6 +369,7 @@ static int nr_ParseDumpList(const char *pEnv, int *pOut)
 int nr_RenderScene(struct SceneDesc *pScene)
 {
 #ifdef LT_MACOS
+	GLModel_SetSceneHook(pScene->m_ModelHookFn, pScene->m_ModelHookUser, pScene->m_GlobalModelLightAdd);
 	// Phase-2 GL: draw the loaded world from the camera in pScene.
 	LTMacWin_MakeCurrent();
 
@@ -553,6 +558,7 @@ int nr_RenderScene(struct SceneDesc *pScene)
 		// character inside and outside it.
 		GLWorld_DrawWorldModels(true);       // glass etc.
 		GLPolyGrid_Draw(true);         // water/ice: translucent, after the opaque scene
+		GLParticle_DrawVolumeEffects(); // snowfall / scattered grass
 		GLParticle_DrawSystems();      // fire, smoke, the waterfall sheet
 		GLSprite_DrawSprites();        // lamp halos / glows (translucent quads)
 

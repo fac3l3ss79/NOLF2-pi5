@@ -4498,7 +4498,9 @@ void DefaultModelHook (ModelHookData *pData, void *pUser)
 {
 
 	CGameClientShell* pShell = (CGameClientShell*) pUser;
-	if (!pShell) return;
+	// The engine may draw interface models before PlayerMgr is initialized
+	// or while the client shell is shutting down.
+	if (!pShell || !g_pPlayerMgr || !g_pCommonLT) return;
 
     uint32 nUserFlags = 0;
     g_pCommonLT->GetObjectFlags(pData->m_hObject, OFT_User, nUserFlags);

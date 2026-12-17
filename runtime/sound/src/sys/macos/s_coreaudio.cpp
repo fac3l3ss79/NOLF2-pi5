@@ -32,8 +32,14 @@
 
 #include "iltsound.h"
 
+#ifdef LT_LINUX_PORT
+#include <SDL.h>
+#include <mpg123.h>
+#include <vector>
+#else
 #include <AudioToolbox/AudioToolbox.h>
 #include <AudioUnit/AudioUnit.h>
+#endif
 
 #include <atomic>
 #include <sched.h>
@@ -310,8 +316,12 @@ public:
 
 public:
 	// The render callback, and the mix it drives.
-	OSStatus            Render(AudioUnitRenderActionFlags* ioFlags, const AudioTimeStamp* inTs,
-	                           UInt32 inBusNumber, UInt32 inNumberFrames, AudioBufferList* ioData);
+	#ifdef LT_LINUX_PORT
+    void Render(float* pL, float* pR, uint32 inNumberFrames);
+#else
+    OSStatus Render(AudioUnitRenderActionFlags* ioFlags, const AudioTimeStamp* inTs,
+                    UInt32 inBusNumber, UInt32 inNumberFrames, AudioBufferList* ioData);
+#endif
 	void                FinishDump();       // public: also driven from a signal handler
 	static void         FinishDumpAtExit(); // ...and from atexit (a clean quit never reaches Term)
 	void                ReportMixStats();   // ditto -- async-signal-safe enough for a diagnostic
@@ -331,7 +341,11 @@ private:
 	void                ReapRetiredBuffers(bool bForce);
 	std::atomic<uint32> m_nRTCallbacks;   // bumped once per Render(), on the RT thread
 
-	AudioUnit           m_OutputUnit;
+	#ifdef LT_LINUX_PORT
+    SDL_AudioDeviceID m_OutputUnit;
+#else
+    AudioUnit m_OutputUnit;
+#endif
 	bool                m_bInited;
 	bool                m_bStarted;
 	float               m_fMasterVolume;
@@ -373,7 +387,7 @@ char* CMacSoundSys::m_pcDesc = (char*)"CoreAudio";
 
 CMacSoundSys::CMacSoundSys()
 {
-	m_OutputUnit      = NULL;
+	m_OutputUnit      = 0;
 	m_bInited         = false;
 	m_bStarted        = false;
 	m_nRTCallbacks.store(0, std::memory_order_relaxed);
@@ -400,6 +414,54 @@ CMacSoundSys::CMacSoundSys()
 	m_vListenerRight[0]   = 1.0f; m_vListenerRight[1]   = 0.0f; m_vListenerRight[2]   = 0.0f;
 }
 
+#ifdef LT_LINUX_PORT
+// SDL supplies an interleaved buffer. The original software mixer works on two
+// planar buffers; use bounded stack chunks, with no allocation in the callback.
+static void snd_SDLCallback(void* opaque, Uint8* bytes, int len)
+{
+    auto* self = static_cast<CMacSoundSys*>(opaque);
+    float* out = reinterpret_cast<float*>(bytes);
+    int frames = len / (2 * sizeof(float));
+    while (frames > 0) {
+        float left[1024], right[1024];
+        int n = frames > 1024 ? 1024 : frames;
+        self->Render(left, right, n);
+        for (int i=0;i<n;++i) { *out++=left[i]; *out++=right[i]; }
+        frames -= n;
+    }
+}
+
+bool CMacSoundSys::Init()
+{
+    if (m_bInited) return true;
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
+        fprintf(stderr,"[snd] SDL audio init: %s\n", SDL_GetError()); return false;
+    }
+    SDL_AudioSpec want = {}, got = {};
+    want.freq = kOutputRate; want.format = AUDIO_F32SYS; want.channels = kOutputChans;
+    want.samples = 1024; want.callback = snd_SDLCallback; want.userdata = this;
+    m_OutputUnit = SDL_OpenAudioDevice(nullptr, 0, &want, &got, 0);
+    if (!m_OutputUnit) { fprintf(stderr,"[snd] SDL audio open: %s\n",SDL_GetError()); SDL_QuitSubSystem(SDL_INIT_AUDIO); return false; }
+    StartDump(); m_bInited = true;
+    return true;
+}
+void CMacSoundSys::Term()
+{
+    if (m_OutputUnit) { SDL_CloseAudioDevice(m_OutputUnit); m_OutputUnit=0; SDL_QuitSubSystem(SDL_INIT_AUDIO); }
+    m_bStarted=false; m_bInited=false;
+    ReapRetiredBuffers(true); ReportMixStats(); FinishDump();
+}
+S32 CMacSoundSys::Startup(void)
+{
+    if (!m_bInited && !Init()) return LS_ERROR;
+    if (!m_bStarted && m_OutputUnit) { SDL_PauseAudioDevice(m_OutputUnit,0); m_bStarted=true; }
+    return LS_OK;
+}
+void CMacSoundSys::Shutdown(void)
+{
+    if (m_bStarted && m_OutputUnit) { SDL_PauseAudioDevice(m_OutputUnit,1); m_bStarted=false; }
+}
+#else
 static OSStatus snd_RenderCallback(void* inRefCon, AudioUnitRenderActionFlags* ioFlags,
                                    const AudioTimeStamp* inTs, UInt32 inBus,
                                    UInt32 inNumberFrames, AudioBufferList* ioData)
@@ -538,6 +600,8 @@ void CMacSoundSys::Shutdown(void)
 	}
 }
 
+#endif
+
 // --------------------------------------------------------------------------
 // The mixer
 // --------------------------------------------------------------------------
@@ -563,12 +627,17 @@ static inline float snd_SampleAt(const CMacVoice* pV, uint32 nFrame)
 	return (((float)p[0] - 128.0f) + ((float)p[1] - 128.0f)) * (0.5f / 128.0f);
 }
 
+#ifdef LT_LINUX_PORT
+void CMacSoundSys::Render(float* pL, float* pR, uint32 inNumberFrames)
+{
+#else
 OSStatus CMacSoundSys::Render(AudioUnitRenderActionFlags* ioFlags, const AudioTimeStamp* inTs,
                               UInt32 inBus, UInt32 inNumberFrames, AudioBufferList* ioData)
 {
 	float* pL = (float*)ioData->mBuffers[0].mData;
 	float* pR = (ioData->mNumberBuffers > 1) ? (float*)ioData->mBuffers[1].mData : pL;
 
+#endif
 	memset(pL, 0, inNumberFrames * sizeof(float));
 	if (pR != pL)
 		memset(pR, 0, inNumberFrames * sizeof(float));
@@ -599,7 +668,7 @@ OSStatus CMacSoundSys::Render(AudioUnitRenderActionFlags* ioFlags, const AudioTi
 		                            ? pV->m_nLoopEnd : pV->m_nFrames;
 		const uint32 nLoopStart = pV->m_bLoopBlock ? pV->m_nLoopStart : 0;
 
-		for (UInt32 i = 0; i < inNumberFrames; ++i)
+		for (uint32 i = 0; i < inNumberFrames; ++i)
 		{
 			if (fPos >= (double)nLoopEnd)
 			{
@@ -635,7 +704,7 @@ OSStatus CMacSoundSys::Render(AudioUnitRenderActionFlags* ioFlags, const AudioTi
 
 	// Clip and gather the tell.
 	float fPeak = m_fPeak;
-	for (UInt32 i = 0; i < inNumberFrames; ++i)
+	for (uint32 i = 0; i < inNumberFrames; ++i)
 	{
 		// Hard clip, as the original mixer did. Counted, because a clipped mix
 		// is audible as crackle and is the first thing to rule out when someone
@@ -714,7 +783,9 @@ OSStatus CMacSoundSys::Render(AudioUnitRenderActionFlags* ioFlags, const AudioTi
 			memset(pR, 0, inNumberFrames * sizeof(float));
 	}
 
+#ifndef LT_LINUX_PORT
 	return noErr;
+#endif
 }
 
 // --------------------------------------------------------------------------
@@ -1475,6 +1546,46 @@ void CMacSoundSys::Get3DOrientation(LH3DPOBJECT hObj, float* pfXf, float* pfYf, 
 // no third-party dependency. We hand it the data chunk as an in-memory MP3
 // file and ask ExtAudioFile to convert to 16-bit PCM.
 // --------------------------------------------------------------------------
+#ifdef LT_LINUX_PORT
+static bool snd_DecodeMP3(const uint8* data, uint32 len, sint16** ppOut,
+                         uint32* pnFrames, uint32* pnChannels, uint32* pnRate)
+{
+    static const int initialized = mpg123_init();
+    if (initialized != MPG123_OK || !data || !len) return false;
+    int err = 0;
+    mpg123_handle* mh = mpg123_new(nullptr, &err);
+    if (!mh) return false;
+    bool ok = false;
+    long rate=0; int channels=0, encoding=0;
+    std::vector<unsigned char> pcm;
+    if (mpg123_open_feed(mh)==MPG123_OK && mpg123_feed(mh,data,len)==MPG123_OK) {
+        unsigned char buf[16384];
+        for (;;) {
+            size_t got=0;
+            int rc=mpg123_read(mh,buf,sizeof(buf),&got);
+            if (rc==MPG123_NEW_FORMAT) {
+                long newRate=0; int newChannels=0, newEncoding=0;
+                if (mpg123_getformat(mh,&newRate,&newChannels,&newEncoding)!=MPG123_OK || newEncoding!=MPG123_ENC_SIGNED_16 || newRate<=0 || newChannels<1 || newChannels>2) break;
+                if (rate && (rate!=newRate || channels!=newChannels)) break;
+                rate=newRate; channels=newChannels; encoding=newEncoding;
+            }
+            if (got) {
+                if (pcm.size()+got>256u*1024u*1024u) break;
+                pcm.insert(pcm.end(),buf,buf+got);
+            }
+            if (rc==MPG123_DONE || rc==MPG123_NEED_MORE) { ok=rate && channels && !pcm.empty(); break; }
+            if (rc!=MPG123_OK && rc!=MPG123_NEW_FORMAT) break;
+        }
+    }
+    mpg123_delete(mh);
+    if (!ok) return false;
+    auto* result=static_cast<sint16*>(malloc(pcm.size()));
+    if (!result) return false;
+    memcpy(result,pcm.data(),pcm.size());
+    *ppOut=result; *pnFrames=pcm.size()/(channels*sizeof(sint16)); *pnChannels=channels; *pnRate=rate;
+    return true;
+}
+#else
 struct SndMemFile
 {
 	const uint8* m_pData;
@@ -1601,6 +1712,8 @@ static bool snd_DecodeMP3(const uint8* pMP3, uint32 nMP3Len,
 	*pnRate      = nRate;
 	return true;
 }
+
+#endif
 
 // Minimal RIFF/WAVE parse: locate 'fmt ' and 'data' within the file image.
 static bool snd_ParseWav(const uint8* pFile, uint32 nFileLen,

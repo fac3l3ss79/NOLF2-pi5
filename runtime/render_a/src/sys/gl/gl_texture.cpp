@@ -17,8 +17,16 @@
 #include "renderstruct.h"
 #include "gl_texture.h"
 
+#ifdef LT_LINUX_PORT
+#include <GL/gl.h>
+#else
 #include <OpenGL/gl.h>
+#endif
+#ifdef LT_LINUX_PORT
+#include <GL/glext.h>
+#else
 #include <OpenGL/glext.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 

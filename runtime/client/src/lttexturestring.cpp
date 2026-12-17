@@ -152,7 +152,11 @@ LTRESULT CLTTextureString::GetString(HTEXTURESTRING hString, wchar_t* pszBuffer,
 	if(!hString || !pszBuffer || (nBufferLen == 0))
 		return LT_INVALIDPARAMS;
 
-	wcsncpy(pszBuffer, hString->GetString(), nBufferLen);
+	#ifdef LT_LINUX_PORT
+    lt_wcsncpy(pszBuffer, hString->GetString(), nBufferLen);
+#else
+    wcsncpy(pszBuffer, hString->GetString(), nBufferLen);
+#endif
 	pszBuffer[nBufferLen - 1] = (wchar_t)'\0';
 	return LT_OK;
 }

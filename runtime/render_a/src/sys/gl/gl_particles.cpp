@@ -32,9 +32,15 @@
 #include "gl_texture.h"
 #include "gl_worlddata.h"    // GLWorld_ApplyObjectFog / GLWorld_RestoreSceneFog
 #include "gl_particles.h"
+#ifdef LT_LINUX_PORT
+#include <GL/gl.h>
+#else
 #include <OpenGL/gl.h>
+#endif
 #include <stdio.h>
 #include <math.h>
+#include <stdlib.h>
+#include <vector>
 
 namespace
 {
@@ -340,4 +346,185 @@ void GLParticle_DrawSystems()
 void GLParticle_DrawPlayerView()
 {
 	glp_DrawPass(true);
+}
+
+
+// OT_VOLUMEEFFECT is separate from fire/smoke OT_PARTICLESYSTEMs.
+// SnowFX/ScatterFX provide world-space vertices through an engine callback.
+// These layouts are the ABI shared with those callbacks.
+namespace
+{
+	struct VolumeVertex
+	{
+		float x, y, z;
+		uint32 color;
+		float u, v;
+	};
+	struct VolumeLight
+	{
+		LTVector pos;
+		uint32 alpha;
+		LTVector acc;
+	};
+	struct VolumeDrawVertex
+	{
+		float x, y, z, u, v;
+		uint8 r, g, b, a;
+	};
+	static_assert(sizeof(VolumeVertex) == 24, "Volume particle callback ABI");
+	static_assert(sizeof(VolumeLight) == 28, "Volume particle lighting callback ABI");
+
+	const uint32 kVolumeBatchVerts = 6000; // divisible by 3 and 4
+	std::vector<VolumeVertex> s_volumeFill;
+	std::vector<VolumeLight> s_volumeLight;
+	std::vector<VolumeDrawVertex> s_volumeDraw;
+
+	uint32 glv_LitColor(const VolumeLight &light)
+	{
+		// The lit snow callback writes alpha/ambient here, not vertex color.
+		// Preserve that alpha and authored ambient; full dynamic per-flake
+		// lighting is not yet supported by this GL pass.
+		return (light.alpha & 0xFF000000u) |
+		       ((uint32)LTCLAMP(light.acc.x,0.0f,255.0f) << 16) |
+		       ((uint32)LTCLAMP(light.acc.y,0.0f,255.0f) << 8) |
+		        (uint32)LTCLAMP(light.acc.z,0.0f,255.0f);
+	}
+
+	uint32 glv_DrawEffect(LTVolumeEffect *effect)
+	{
+		const bool quad = effect->m_DPPrimitive == VolumeEffectInfo::kQuadlist;
+		const bool lit = effect->m_DPLighting == VolumeEffectInfo::kSinglePointNonDirectional;
+		const uint32 stride = quad ? 4 : 3;
+		if (!effect->m_DPUpdateFn)
+			return 0;
+
+		const GLuint tex = effect->m_DPTexture ? GLTex_GetName(effect->m_DPTexture) : 0;
+		if (effect->m_DPTexture && !tex)
+			return 0;
+		GLint oldWrapS = GL_REPEAT, oldWrapT = GL_REPEAT;
+		if (tex)
+		{
+			glEnable(GL_TEXTURE_2D);
+			glBindTexture(GL_TEXTURE_2D, tex);
+			glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &oldWrapS);
+			glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &oldWrapT);
+			// Snow triangles use UVs outside 0..1. Repeating creates extra flakes.
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+			glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+			glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
+			glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_RGB, GL_TEXTURE);
+			glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE1_RGB, GL_PRIMARY_COLOR);
+			glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
+			glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
+			glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
+			glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_ALPHA, GL_TEXTURE);
+			glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE1_ALPHA, GL_PRIMARY_COLOR);
+			glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
+			glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_ALPHA, GL_SRC_ALPHA);
+			glTexEnvi(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1);
+			glTexEnvi(GL_TEXTURE_ENV, GL_RGB_SCALE, effect->m_DPSaturate ? 2 : 1);
+		}
+		else
+			glDisable(GL_TEXTURE_2D);
+
+		GLWorld_ApplyObjectFog(effect->m_Flags, 0);
+		s_volumeFill.resize(kVolumeBatchVerts);
+		if (lit) s_volumeLight.resize(kVolumeBatchVerts/3);
+		uint32 filled = 0, triangles = 0;
+		bool done = false;
+		// Guard against a broken callback; normal volumes finish in a few batches.
+		for (uint32 batch = 0; !done && batch < 64; ++batch)
+		{
+			uint32 count = 0;
+			done = effect->m_DPUpdateFn(effect->m_DPUserData, s_volumeFill.data(),
+			    lit ? (void*)s_volumeLight.data() : 0, kVolumeBatchVerts, filled, count);
+			if (!count || count > kVolumeBatchVerts || count % stride)
+				break;
+			const uint32 particles = count / stride;
+			const uint32 outStride = quad ? 6 : 3;
+			s_volumeDraw.resize(particles * outStride);
+			static const uint32 indices[6] = {0,1,2,2,1,3};
+			for (uint32 i = 0; i < particles; ++i)
+			{
+				for (uint32 j = 0; j < outStride; ++j)
+				{
+					const VolumeVertex &v = s_volumeFill[i*stride + (quad ? indices[j] : j)];
+					const uint32 c = lit ? glv_LitColor(s_volumeLight[i]) : v.color;
+					VolumeDrawVertex &out = s_volumeDraw[i*outStride+j];
+					out.x=v.x; out.y=v.y; out.z=v.z; out.u=v.u; out.v=v.v;
+					out.r=(uint8)(c>>16); out.g=(uint8)(c>>8); out.b=(uint8)c; out.a=(uint8)(c>>24);
+				}
+			}
+			// One array draw per batch instead of submitting each vertex separately.
+			const VolumeDrawVertex *v = s_volumeDraw.data();
+			glVertexPointer(3, GL_FLOAT, sizeof(*v), &v->x);
+			glTexCoordPointer(2, GL_FLOAT, sizeof(*v), &v->u);
+			glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(*v), &v->r);
+			glDrawArrays(GL_TRIANGLES, 0, (GLsizei)s_volumeDraw.size());
+			triangles += (uint32)s_volumeDraw.size()/3;
+			filled += count;
+		}
+		if (tex)
+		{
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, oldWrapS);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, oldWrapT);
+		}
+		return triangles;
+	}
+}
+
+void GLParticle_DrawVolumeEffects()
+{
+	static const char *off = getenv("LT_NO_VOLFX");
+	static const bool disabled = off && *off && *off != '0';
+	if (disabled || !g_pClientMgr)
+		return;
+	LTLink *head = &g_pClientMgr->m_ObjectMgr.m_ObjectLists[OT_VOLUMEEFFECT].m_Head;
+	if (head->m_pNext == head)
+		return;
+
+	// Leave all state as it was for the ordinary smoke and sprite passes.
+	glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT |
+	             GL_TEXTURE_BIT | GL_CURRENT_BIT | GL_FOG_BIT | GL_POLYGON_BIT);
+	glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
+	glActiveTexture(GL_TEXTURE1);
+	glDisable(GL_TEXTURE_2D);
+	glActiveTexture(GL_TEXTURE0);
+	glClientActiveTexture(GL_TEXTURE0);
+	glEnableClientState(GL_VERTEX_ARRAY);
+	glEnableClientState(GL_COLOR_ARRAY);
+	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+	glDisableClientState(GL_NORMAL_ARRAY);
+	glEnable(GL_DEPTH_TEST);
+	glDepthMask(GL_FALSE);
+	glDisable(GL_CULL_FACE);
+	glDisable(GL_LIGHTING);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glEnable(GL_ALPHA_TEST);
+	glAlphaFunc(GL_GREATER, 0.0f);
+	uint32 tris = 0, drawn = 0;
+	for (LTLink *it = head->m_pNext; it != head; it = it->m_pNext)
+	{
+		LTVolumeEffect *e = (LTVolumeEffect*)it->m_pData;
+		if (!e || !(e->m_Flags & FLAG_VISIBLE) || (e->m_Flags & FLAG_REALLYCLOSE) ||
+		    e->m_EffectType != VolumeEffectInfo::kDynamicParticles)
+			continue;
+		if (g_pGLStruct && g_pGLStruct->IsObjectGroupEnabled &&
+		    !g_pGLStruct->IsObjectGroupEnabled(e->m_nRenderGroup))
+			continue;
+		uint32 n = glv_DrawEffect(e);
+		if (n) { tris += n; ++drawn; }
+	}
+	glPopClientAttrib();
+	glPopAttrib();
+	static const bool trace = getenv("LT_TRACE_VOLFX") != 0;
+	static uint32 lastTris = 0, lastDrawn = 0;
+	if (trace && (tris != lastTris || drawn != lastDrawn))
+	{
+		fprintf(stderr, "[volfx] %u volumes drawn, %u triangles\n", drawn, tris);
+		lastTris = tris;
+		lastDrawn = drawn;
+	}
 }

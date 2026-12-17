@@ -21,6 +21,8 @@ void GLParticle_SetCamera(const LTVector &vRight, const LTVector &vUp,
 // Draw the WORLD-SPACE particle systems. Translucent: call it with the rest of
 // the translucent set, after the opaque world and the models.
 void GLParticle_DrawSystems();
+// World-space snowfall and scattered grass/debris.
+void GLParticle_DrawVolumeEffects();
 
 // Draw the FLAG_REALLYCLOSE (player-view) systems — first-person muzzle and
 // tool effects, e.g. the welder's flame.

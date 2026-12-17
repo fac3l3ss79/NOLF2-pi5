@@ -43,7 +43,11 @@
 // internal default. ⚠️ Read the VARIABLE, never the RCONVAR default (§60).
 #include "rendererconsolevars.h"
 
+#ifdef LT_LINUX_PORT
+#include <GL/gl.h>
+#else
 #include <OpenGL/gl.h>
+#endif
 #include <string>          // LT_TRACE_PV set signature
 #include <stdio.h>
 #include <math.h>       // tanf (really-close projection)
@@ -1380,6 +1384,62 @@ static void glm_SetupInstanceLight(ModelInstance *pInstance, const LTVector &vPo
 	}
 }
 
+// The game supplies its existing hook with every SceneDesc (including menu
+// object-list scenes). It controls authored pickup glow and colour additions.
+static ModelHookFn g_pGLModelHook = 0;
+static void *g_pGLModelHookUser = 0;
+static LTVector g_vGLModelLightAdd(0.0f, 0.0f, 0.0f);
+
+void GLModel_SetSceneHook(ModelHookFn pHook, void *pUser, const LTVector &add)
+{
+	g_pGLModelHook = pHook;
+	g_pGLModelHookUser = pUser;
+	g_vGLModelLightAdd = add;
+}
+
+static void glm_CallModelHook(ModelInstance *pInstance, ModelHookData &hook)
+{
+	hook.m_hObject = (HLOCALOBJ)pInstance;
+	hook.m_ObjectFlags = pInstance->m_Flags;
+	hook.m_HookFlags = MHF_USETEXTURE;
+	hook.m_ObjectColor = LTVector(pInstance->m_ColorR, pInstance->m_ColorG, pInstance->m_ColorB);
+	hook.m_LightAdd = LTVector(0.0f, 0.0f, 0.0f);
+	static const char *p = getenv("LT_NO_MODELHOOK");
+	static const bool disabled = p && *p && *p != '0';
+	if (disabled)
+		return;
+	hook.m_LightAdd = g_vGLModelLightAdd;
+	if (g_pGLModelHook)
+		g_pGLModelHook(&hook, g_pGLModelHookUser);
+	if (g_CV_Saturate.m_Val)
+		hook.m_ObjectColor *= g_CV_ModelSaturation.m_Val;
+}
+
+static void glm_ApplyModelColor(const ModelHookData &hook)
+{
+	static const char *p = getenv("LT_NO_OBJECTCOLOR");
+	static const bool disabled = p && *p && *p != '0';
+	const LTVector color = disabled ? LTVector(255.0f, 255.0f, 255.0f) : hook.m_ObjectColor;
+	if (color.x == 255.0f && color.y == 255.0f && color.z == 255.0f &&
+	    hook.m_LightAdd.x == 0.0f && hook.m_LightAdd.y == 0.0f && hook.m_LightAdd.z == 0.0f)
+		return;
+
+	const float scale[3] = { fmaxf(0.0f,color.x)/255.0f,
+	                        fmaxf(0.0f,color.y)/255.0f,
+	                        fmaxf(0.0f,color.z)/255.0f };
+	const float add[3] = { hook.m_LightAdd.x, hook.m_LightAdd.y, hook.m_LightAdd.z };
+	// Match the original game's light-list tint: clamp ambient before the
+	// glow addition, then tint ambient and every diffuse light.
+	for (int i = 0; i < 3; ++i)
+		g_fModelAmbient[i] = LTCLAMP((fminf(g_fModelAmbient[i],255.0f)+add[i])*scale[i],0.0f,255.0f);
+	for (int i = 0; i < g_nModelLights; ++i)
+	{
+		g_aModelLights[i].m_vColor.x *= scale[0];
+		g_aModelLights[i].m_vColor.y *= scale[1];
+		g_aModelLights[i].m_vColor.z *= scale[2];
+	}
+}
+
 static void glm_EmitMesh(const GLModelMesh *pMesh, bool bLit, uint8 nAlpha)
 {
 	// ⚠️ THE OLD KEY LIGHT IS GONE (§68). It was `140 + 115*|N.L|` against an
@@ -1564,8 +1624,10 @@ static void glm_DrawModelInstance(ModelInstance *pInstance, bool bLog)
 	// Does this instance get the stand-in key light at all? See glm_EmitMesh --
 	// D3D lights a model only from the world, and not at all under FLAG_NOLIGHT.
 	// The interface pass draws no world, so nothing there is lit either.
+	ModelHookData hook;
+	glm_CallModelHook(pInstance, hook);
 	const bool bLit = !g_bGLInterfacePass && GLWorld_IsLoaded() &&
-	                  !(pInstance->m_Flags & FLAG_NOLIGHT);
+	                  !(hook.m_ObjectFlags & FLAG_NOLIGHT);
 
 	// Resolve this instance's ambient from the world light grid once, here —
 	// not per vertex. D3D likewise evaluates it once per instance, at the root
@@ -1573,6 +1635,7 @@ static void glm_DrawModelInstance(ModelInstance *pInstance, bool bLog)
 	glm_SetupInstanceLight(pInstance, pInstance->GetPos(),
 	                       pModel ? pModel->m_VisRadius : 0.0f, bLit,
 	                       (pInstance->m_Flags & FLAG_REALLYCLOSE) != 0);
+	glm_ApplyModelColor(hook);
 
 	// ★★ DRAW ORDER IS AUTHORED: ModelPiece::m_nRenderPriority.
 	// D3D sorts its piece list on it (rendermodelpiecelist.cpp:273 — "render
@@ -2213,6 +2276,29 @@ static void gls_BeginSprites()
 	glEnable(GL_BLEND);
 }
 
+// Replace synchronous GPU depth reads with a world BSP visibility ray.
+static bool gls_NoZReadback()
+{
+	static const char *p = getenv("LT_NOZ_READBACK");
+	static const bool oldPath = p && *p && *p != '0';
+	return oldPath;
+}
+
+static bool gls_CentreSeesCamera(const LTVector &centre)
+{
+	if (!g_pModelWorldClient || !g_pModelWorldClient->ClientTree())
+		return true;
+
+	// Match the upstream approach: start at the sprite so a sprite sitting
+	// on the front of a wall is not obscured by its own wall.
+	IntersectQuery query;
+	IntersectInfo info;
+	query.m_From = centre;
+	query.m_To = g_vSprCamPos;
+	query.m_Flags = 0;
+	return !i_IntersectSegment(&query, &info, g_pModelWorldClient->ClientTree());
+}
+
 // Draw ONE sprite instance. Returns true if it actually issued geometry.
 // Assumes gls_BeginSprites() has run.
 static bool gls_DrawSpriteInstance(SpriteInstance *pInstance, bool bLog, bool bPlayerView)
@@ -2269,7 +2355,15 @@ static bool gls_DrawSpriteInstance(SpriteInstance *pInstance, bool bLog, bool bP
 		// Fog for a translucent object follows its blend mode, not the scene
 		// (additive -> black fog, multiply -> white); see GLWorld_ApplyObjectFog.
 		GLWorld_ApplyObjectFog(pInstance->m_Flags, pInstance->m_Flags2);
-		if (pInstance->m_Flags & FLAG_SPRITE_NOZ)
+		if ((pInstance->m_Flags & FLAG_SPRITE_NOZ) && !gls_NoZReadback())
+		{
+			// Interface and player-view sprites are not in world space.
+			if (!bPlayerView && !g_bGLInterfacePass &&
+			    !gls_CentreSeesCamera(pInstance->m_Pos))
+				return false;
+			glDisable(GL_DEPTH_TEST);
+		}
+		else if (pInstance->m_Flags & FLAG_SPRITE_NOZ)
 		{
 			// ★ NoZ sprites (lamp halos) must still be OCCLUDED BY WALLS.
 			// D3D never z-tested them either -- but it only drew sprites the
@@ -2384,6 +2478,9 @@ static void gls_DrawPass(bool bPlayerView)
 	gls_BeginSprites();
 
 	LTLink *pHead = &g_pClientMgr->m_ObjectMgr.m_ObjectLists[OT_SPRITE].m_Head;
+	// Draw depth-disabled halos last, just as the D3D renderer did.
+	const int phases = gls_NoZReadback() ? 1 : 2;
+	for (int phase = 0; phase < phases; ++phase)
 	for (LTLink *pCur = pHead->m_pNext; pCur != pHead; pCur = pCur->m_pNext)
 	{
 		SpriteInstance *pInstance = (SpriteInstance*)pCur->m_pData;
@@ -2391,6 +2488,8 @@ static void gls_DrawPass(bool bPlayerView)
 			continue;
 		// Each pass takes only its own set.
 		if (((pInstance->m_Flags & FLAG_REALLYCLOSE) != 0) != bPlayerView)
+			continue;
+		if (phases == 2 && ((pInstance->m_Flags & FLAG_SPRITE_NOZ) != 0) != (phase == 1))
 			continue;
 		++nTotal;
 		if (gls_DrawSpriteInstance(pInstance, bLog, bPlayerView))

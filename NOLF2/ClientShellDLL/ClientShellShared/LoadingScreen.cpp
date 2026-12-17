@@ -460,8 +460,10 @@ LTBOOL CLoadingScreen::Init()
 	m_pMissionNameStr->SetColor(TitleColor);
 	m_pMissionNameStr->SetText(m_missionname.c_str());
 	m_pMissionNameStr->SetCharScreenHeight(nFontSize);
-	float x = (float)TitlePos.x * g_pInterfaceResMgr->GetXRatio();
-	float y = (float)TitlePos.y * g_pInterfaceResMgr->GetYRatio();
+	float fBoxLeft, fBoxTop, fBoxScale;
+	g_pInterfaceResMgr->GetLoadingBox(fBoxLeft, fBoxTop, fBoxScale);
+	float x = fBoxLeft + (float)TitlePos.x * fBoxScale;
+	float y = fBoxTop + (float)TitlePos.y * fBoxScale;
 	m_pMissionNameStr->SetPosition(x,y);
 
 	nFontSize = (uint8)((float)LevelFontSize * g_pInterfaceResMgr->GetFontRatio());
@@ -474,8 +476,8 @@ LTBOOL CLoadingScreen::Init()
 	m_pLevelNameStr->SetColor(LevelColor);
 	m_pLevelNameStr->SetText(m_levelname.c_str());
 	m_pLevelNameStr->SetCharScreenHeight(nFontSize);
-	x = (float)LevelPos.x * g_pInterfaceResMgr->GetXRatio();
-	y = (float)LevelPos.y * g_pInterfaceResMgr->GetYRatio();
+	x = fBoxLeft + (float)LevelPos.x * fBoxScale;
+	y = fBoxTop + (float)LevelPos.y * fBoxScale;
 	m_pLevelNameStr->SetPosition(x,y);
 
 
@@ -530,10 +532,10 @@ LTBOOL CLoadingScreen::Init()
 	}
 	m_pBriefingStr->SetColor(BriefingColor);
 	m_pBriefingStr->SetCharScreenHeight(nFontSize);
-	x = (float)BriefingPos.x * g_pInterfaceResMgr->GetXRatio();
-	y = (float)BriefingPos.y * g_pInterfaceResMgr->GetYRatio();
+	x = fBoxLeft + (float)BriefingPos.x * fBoxScale;
+	y = fBoxTop + (float)BriefingPos.y * fBoxScale;
 	m_pBriefingStr->SetPosition(x,y);
-	m_pBriefingStr->SetWrapWidth((uint16)(g_pInterfaceResMgr->GetXRatio() * (float)BriefingWidth));
+	m_pBriefingStr->SetWrapWidth((uint16)(fBoxScale * (float)BriefingWidth));
 
 	//*******************************************************************************
 	// Build Mission Help String
@@ -581,10 +583,18 @@ LTBOOL CLoadingScreen::Init()
 		m_pHelpStr->SetText(m_help.c_str());
 		m_pHelpStr->SetColor(HelpColor);
 		m_pHelpStr->SetCharScreenHeight(nFontSize);
-		x = (float)HelpPos.x * g_pInterfaceResMgr->GetXRatio();
-		y = (float)HelpPos.y * g_pInterfaceResMgr->GetYRatio();
+		x = fBoxLeft + (float)HelpPos.x * fBoxScale;
+		y = fBoxTop + (float)HelpPos.y * fBoxScale;
+		m_pHelpStr->SetWrapWidth((uint16)(fBoxScale * (float)HelpWidth));
+		const float fTipHeight = fBoxTop + 476.0f * fBoxScale - y;
+		uint8 nTipSize = nFontSize;
+		m_pHelpStr->SetPosition(x, 0.0f);
+		while (nTipSize > 8 && m_pHelpStr->GetHeight() > fTipHeight)
+		{
+			--nTipSize;
+			m_pHelpStr->SetCharScreenHeight(nTipSize);
+		}
 		m_pHelpStr->SetPosition(x,y);
-		m_pHelpStr->SetWrapWidth((uint16)(g_pInterfaceResMgr->GetXRatio() * (float)HelpWidth));
 	}
 	else
 	{
@@ -600,9 +610,10 @@ LTBOOL CLoadingScreen::Init()
 			SetupQuadUVs(m_photoPoly, m_hFrame, 0.0f, 0.0f, 1.0f, 0.75f);
 			g_pDrawPrim->SetRGBA(&m_photoPoly,argbWhite);
 
-			float fScale = g_pInterfaceResMgr->GetXRatio();
-			float fx = (float)m_DefaultPhotoRect.left * fScale;
-			float fy = (float)m_DefaultPhotoRect.top * fScale;
+			float fLeft, fTop, fScale;
+			g_pInterfaceResMgr->GetLoadingBox(fLeft, fTop, fScale);
+			float fx = fLeft + (float)m_DefaultPhotoRect.left * fScale;
+			float fy = fTop + (float)m_DefaultPhotoRect.top * fScale;
 
 			float fw = (float)(m_DefaultPhotoRect.right - m_DefaultPhotoRect.left) * fScale;
 			float fh = (float)(m_DefaultPhotoRect.bottom - m_DefaultPhotoRect.top) * fScale;
@@ -734,7 +745,7 @@ LTBOOL CLoadingScreen::Update()
 	UpdateInterfaceSFX();
 
 	// Update the interface mgr
-	g_pInterfaceMgr->DrawSFX();
+	g_pInterfaceMgr->DrawSFX(true);
 
 
 	EnterCriticalSection(&m_MissionUpdate);
@@ -743,6 +754,7 @@ LTBOOL CLoadingScreen::Update()
 
 	// Go into optimized2d so the multiplayer info can draw
 	g_pLTClient->StartOptimized2D();
+	g_pInterfaceResMgr->DrawLoadingMargins();
 
 	if (m_pMissionNameStr)
 		m_pMissionNameStr->Render();
@@ -1035,9 +1047,10 @@ void CLoadingScreen::UpdateMissionInfo()
 			SetupQuadUVs(m_photoPoly, m_hFrame, 0.0f, 0.0f, 1.0f, 0.75f);
 			g_pDrawPrim->SetRGBA(&m_photoPoly,argbWhite);
 
-			float fScale = g_pInterfaceResMgr->GetXRatio();
-			float fx = (float)m_DefaultPhotoRect.left * fScale;
-			float fy = (float)m_DefaultPhotoRect.top * fScale;
+			float fLeft, fTop, fScale;
+			g_pInterfaceResMgr->GetLoadingBox(fLeft, fTop, fScale);
+			float fx = fLeft + (float)m_DefaultPhotoRect.left * fScale;
+			float fy = fTop + (float)m_DefaultPhotoRect.top * fScale;
 
 			float fw = (float)(m_DefaultPhotoRect.right - m_DefaultPhotoRect.left) * fScale;
 			float fh = (float)(m_DefaultPhotoRect.bottom - m_DefaultPhotoRect.top) * fScale;

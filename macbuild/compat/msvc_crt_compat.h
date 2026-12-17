@@ -15,6 +15,7 @@
 #include <ctype.h>
 #include <wctype.h>    // iswspace/iswalpha/... (wide ctype; codepoint-based, ok with -fshort-wchar)
 #include <stddef.h>
+#include <stdint.h>
 #ifdef __cplusplus
 #include <new>         // placement new (MSVC pulled it in implicitly; clang needs it)
 #endif
@@ -83,7 +84,7 @@ static inline char* lt_strrev_(char* s) {
 #include <stddef.h>
 static inline size_t   lt_wcslen(const wchar_t* s){ const wchar_t* p=s; while(p&&*p)++p; return s?(size_t)(p-s):0; }
 static inline wchar_t* lt_wcscpy(wchar_t* d, const wchar_t* s){ wchar_t* r=d; while((*d++=*s++)){} return r; }
-static inline wchar_t* lt_wcsncpy(wchar_t* d, const wchar_t* s, size_t n){ wchar_t* r=d; while(n&&(*d++=*s++))--n; while(n--)*d++=0; return r; }
+static inline wchar_t* lt_wcsncpy(wchar_t* d, const wchar_t* s, size_t n){ wchar_t* r=d; while(n && *s){*d++=*s++;--n;} while(n--)*d++=0; return r; }
 static inline wchar_t* lt_wcsncat(wchar_t* d, const wchar_t* s, size_t n){ wchar_t* r=d; while(*d)++d; while(n&&(*d=*s)){++d;++s;--n;} *d=0; return r; }
 static inline int      lt_wcscmp(const wchar_t* a, const wchar_t* b){ while(*a&&*a==*b){++a;++b;} return (int)(*a-*b); }
 

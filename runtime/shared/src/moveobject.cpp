@@ -13,8 +13,24 @@
 #include "ltsysoptim.h"
 #include "moveplayer.h"
 #include "fullintersectline.h"
+#include <stdlib.h>
 
 extern int32 g_CV_NewPlayerPhysics;	// Use the new player physics
+
+// Backport of upstream issue #27: a solid child must not block its own
+// parent. MoveAttachments positions it after the parent has moved.
+static bool MO_IsOwnAttachment(const LTObject *pMover, const LTObject *pTest)
+{
+	static const char *p = getenv("LT_ATTACH_COLLIDE");
+	static const bool bOriginal = p && *p && *p != '0';
+	if (bOriginal)
+		return false;
+
+	for (const Attachment *pAttach = pMover->m_Attachments; pAttach; pAttach = pAttach->m_pNext)
+		if (pAttach->m_nChildID == pTest->m_ObjectID)
+			return true;
+	return false;
+}
 
 void RetransformWorldModel(WorldModelInstance *pWorldModel)
 {
@@ -496,6 +512,9 @@ static LTBOOL DoSolidWMCollision
 	// Worldmodel moving into an object...
 	if( HasWorldModel(pState->m_pObj) )
 	{
+		if (MO_IsOwnAttachment(pState->m_pObj, pTestObj))
+			return;
+
 		// pInputObj is pushing pTestObj.
 		pos2 = pTestObj->GetPos();
 		
@@ -1051,6 +1070,9 @@ inline LTBOOL MaybeCollide(MoveState *pState, LTObject *pTestObj)
 //		(pState->m_pObj->m_Flags & FLAG_SOLID);
 	bPushAway = IsSolid(pTestObj->m_Flags, pState->m_bServer) &&
 				IsSolid( pState->m_pObj->m_Flags, pState->m_bServer);
+
+	if (bPushAway && MO_IsOwnAttachment(pState->m_pObj, pTestObj))
+		return LTFALSE;
 
 	// [kef 02/21/99] Player collision (i.e. cylinder) physics can avoid tunneling on their own..
 	if(bPushAway && ((pState->m_pObj->m_Flags2 & FLAG2_PLAYERCOLLIDE) != 0) )

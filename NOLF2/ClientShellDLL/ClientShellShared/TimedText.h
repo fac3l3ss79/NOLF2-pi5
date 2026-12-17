@@ -101,6 +101,7 @@ public:
 	void Render();
 	
 	void Clear() { InitInternalInfo(); }
+	bool IsActive() const { return m_state != CTIMEDTEXT_NONE && m_state != CTIMEDTEXT_FINISHED; }
 	
 	// want to make a change to the text?
 	CUIPolyString *GetString();

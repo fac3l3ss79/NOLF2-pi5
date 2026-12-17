@@ -93,6 +93,10 @@ public:
 	// inward, which is a different and worse bug.
 	LTFLOAT             GetFontRatio()                       {return (m_fXRatio < m_fYRatio) ? m_fXRatio : m_fYRatio;}
 
+	// Fit the authored 640x480 loading composition inside the actual screen.
+	void GetLoadingBox(float &left, float &top, float &scale);
+	void DrawLoadingMargins();
+
     uint32              GetScreenWidth();
     uint32              GetScreenHeight();
 

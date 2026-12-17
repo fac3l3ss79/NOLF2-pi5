@@ -23,7 +23,11 @@
 #include "gl_texture.h"       // GLTex_GetName / g_pGLStruct
 #include "gl_drawprim.h"
 
+#ifdef LT_LINUX_PORT
+#include <GL/gl.h>
+#else
 #include <OpenGL/gl.h>
+#endif
 
 // Scene transforms captured by nr_RenderScene (for CAMERA/WORLD-space prims).
 static float g_aSceneView[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };

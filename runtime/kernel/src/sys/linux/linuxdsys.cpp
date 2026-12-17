@@ -300,7 +300,11 @@ LTRESULT dsi_InitClientShellDE()
 	{
 		const char *pShellName = getenv("LT_CSHELL_MODULE");
 		if (!pShellName || !pShellName[0])
-			pShellName = "./libCShell.dylib";   // dlopen needs the "./"
+			#ifdef LT_LINUX_PORT
+            pShellName = "./libCShell.so";
+#else
+            pShellName = "./libCShell.dylib";
+#endif
 
 		// Keep the binding for the process lifetime (CClientMgr is incomplete
 		// here; the module never unloads during the bring-up experiment).

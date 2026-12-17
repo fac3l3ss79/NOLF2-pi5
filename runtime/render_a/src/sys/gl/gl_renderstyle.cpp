@@ -23,7 +23,11 @@
 #include "iltstream.h"
 #include "iltrenderstyles.h"
 
+#ifdef LT_LINUX_PORT
+#include <GL/gl.h>
+#else
 #include <OpenGL/gl.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 

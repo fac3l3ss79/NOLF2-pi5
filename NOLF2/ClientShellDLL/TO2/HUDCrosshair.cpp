@@ -43,6 +43,7 @@ CHUDCrosshair::CHUDCrosshair()
 	m_bArmed = false;
 	m_pStr = LTNULL;
 	m_fScale = 0.0f;
+	m_fScaleY = 0.0f;
 	m_x = 0.0f;
 	m_y = 0.0f;
 	m_dbgx = 0.0f;
@@ -245,21 +246,33 @@ void CHUDCrosshair::Update()
 	}
 
 
-	if (m_fScale != g_pInterfaceResMgr->GetXRatio())
+	// The activation label (Talk, Search, Use, etc.) is authored in
+	// 640x480 coordinates. Scaling its y with the width moves it into the
+	// subtitle area on widescreen displays. Keep x centered, use the
+	// vertical ratio for y and uniform scaling for glyphs.
+	const float fScaleX = g_pInterfaceResMgr->GetXRatio();
+	const float fScaleY = g_pInterfaceResMgr->GetYRatio();
+	if (m_fScale != fScaleX || m_fScaleY != fScaleY)
 	{
-		m_fScale = g_pInterfaceResMgr->GetXRatio();
+		m_fScale = fScaleX;
+		m_fScaleY = fScaleY;
 
 		ScalePolies();
 
+		const float fFontRatio = g_pInterfaceResMgr->GetFontRatio();
 		m_x = (float)m_StrPos.x * m_fScale;
-		m_y = (float)m_StrPos.y * m_fScale;
-		uint8 nTextSize = (uint8)((float)m_nStrSz * m_fScale);
-		m_pStr->SetCharScreenHeight(nTextSize);
+		m_y = (float)m_StrPos.y * m_fScaleY;
+		float fTextSize = (float)m_nStrSz * fFontRatio;
+		if (fTextSize < 1.0f) fTextSize = 1.0f;
+		if (fTextSize > 255.0f) fTextSize = 255.0f;
+		m_pStr->SetCharScreenHeight((uint8)fTextSize);
 
 		m_dbgx = (float)m_DbgPos.x * m_fScale;
-		m_dbgy = (float)m_DbgPos.y * m_fScale;
-		nTextSize = (uint8)((float)m_nDbgSz * m_fScale);
-		m_pDbgStr->SetCharScreenHeight(nTextSize);
+		m_dbgy = (float)m_DbgPos.y * m_fScaleY;
+		fTextSize = (float)m_nDbgSz * fFontRatio;
+		if (fTextSize < 1.0f) fTextSize = 1.0f;
+		if (fTextSize > 255.0f) fTextSize = 255.0f;
+		m_pDbgStr->SetCharScreenHeight((uint8)fTextSize);
 	}
 
 	m_bCanActivateTarget = g_pPlayerMgr->GetTargetMgr()->CanActivateTarget();
@@ -432,6 +445,8 @@ void CHUDCrosshair::RenderScope()
 
 void CHUDCrosshair::UpdateLayout()
 {
+	// Refresh the label's coordinates even if only HUDLayout changed.
+	m_fScale = m_fScaleY = 0.0f;
 	int nCurrentLayout = GetConsoleInt("HUDLayout",0);
 
 	LTIntPt pos = g_pLayoutMgr->GetActivationTextPos(nCurrentLayout);

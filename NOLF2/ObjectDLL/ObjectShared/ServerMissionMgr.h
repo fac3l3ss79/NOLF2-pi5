@@ -61,6 +61,8 @@ class CServerMissionMgr : public IPlayerTrackerReceiver
 		int				GetCurrentRound( ) const { return m_nCurrentRound; }
 		int				GetCurrentCampaignIndex( ) const { return m_nCurCampaignIndex; }
 
+		char const*		GetCurrentWorldName() const { return m_sCurrentWorldName.GetBuffer(); }
+
 		char const*		GetLevelFromMission( int nMission, int nLevel );
 		bool			SetMissionBasedOnLevel( char const* pszFilename );
 		int				FindNextCampaignIndex( int nStartingCampaignIndex, int nMissionIndex );

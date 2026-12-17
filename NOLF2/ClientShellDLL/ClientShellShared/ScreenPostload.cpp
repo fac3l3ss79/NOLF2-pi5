@@ -332,8 +332,10 @@ void CScreenPostload::OnFocus(LTBOOL bFocus)
 		m_pMissionNameStr->SetColor(TitleColor);
 		m_pMissionNameStr->SetText(m_missionname.c_str());
 		m_pMissionNameStr->SetCharScreenHeight(nFontSize);
-		float x = (float)TitlePos.x * g_pInterfaceResMgr->GetXRatio();
-		float y = (float)TitlePos.y * g_pInterfaceResMgr->GetYRatio();
+		float fBoxLeft, fBoxTop, fBoxScale;
+		g_pInterfaceResMgr->GetLoadingBox(fBoxLeft, fBoxTop, fBoxScale);
+		float x = fBoxLeft + (float)TitlePos.x * fBoxScale;
+		float y = fBoxTop + (float)TitlePos.y * fBoxScale;
 		m_pMissionNameStr->SetPosition(x,y);
 
 		nFontSize = (uint8)((float)LevelFontSize * g_pInterfaceResMgr->GetFontRatio());
@@ -346,8 +348,8 @@ void CScreenPostload::OnFocus(LTBOOL bFocus)
 		m_pLevelNameStr->SetColor(LevelColor);
 		m_pLevelNameStr->SetText(m_levelname.c_str());
 		m_pLevelNameStr->SetCharScreenHeight(nFontSize);
-		x = (float)LevelPos.x * g_pInterfaceResMgr->GetXRatio();
-		y = (float)LevelPos.y * g_pInterfaceResMgr->GetYRatio();
+		x = fBoxLeft + (float)LevelPos.x * fBoxScale;
+		y = fBoxTop + (float)LevelPos.y * fBoxScale;
 		m_pLevelNameStr->SetPosition(x,y);
 
 		//Setup briefing string
@@ -397,10 +399,10 @@ void CScreenPostload::OnFocus(LTBOOL bFocus)
 		m_pBriefingStr->SetText(m_briefing.c_str());
 		m_pBriefingStr->SetColor(BriefingColor);
 		m_pBriefingStr->SetCharScreenHeight(nFontSize);
-		x = (float)BriefingPos.x * g_pInterfaceResMgr->GetXRatio();
-		y = (float)BriefingPos.y * g_pInterfaceResMgr->GetYRatio();
+		x = fBoxLeft + (float)BriefingPos.x * fBoxScale;
+		y = fBoxTop + (float)BriefingPos.y * fBoxScale;
 		m_pBriefingStr->SetPosition(x,y);
-		m_pBriefingStr->SetWrapWidth((uint16)(g_pInterfaceResMgr->GetXRatio() * (float)BriefingWidth));
+		m_pBriefingStr->SetWrapWidth((uint16)(fBoxScale * (float)BriefingWidth));
 
 
 		//Setup briefing string
@@ -454,10 +456,18 @@ void CScreenPostload::OnFocus(LTBOOL bFocus)
 			m_pHelpStr->SetText(m_help.c_str());
 			m_pHelpStr->SetColor(HelpColor);
 			m_pHelpStr->SetCharScreenHeight(nFontSize);
-			x = (float)HelpPos.x * g_pInterfaceResMgr->GetXRatio();
-			y = (float)HelpPos.y * g_pInterfaceResMgr->GetYRatio();
+			x = fBoxLeft + (float)HelpPos.x * fBoxScale;
+			y = fBoxTop + (float)HelpPos.y * fBoxScale;
+			m_pHelpStr->SetWrapWidth((uint16)(fBoxScale * (float)HelpWidth));
+			const float fTipHeight = fBoxTop + 476.0f * fBoxScale - y;
+			uint8 nTipSize = nFontSize;
+			m_pHelpStr->SetPosition(x, 0.0f);
+			while (nTipSize > 8 && m_pHelpStr->GetHeight() > fTipHeight)
+			{
+				--nTipSize;
+				m_pHelpStr->SetCharScreenHeight(nTipSize);
+			}
 			m_pHelpStr->SetPosition(x,y);
-			m_pHelpStr->SetWrapWidth((uint16)(g_pInterfaceResMgr->GetXRatio() * (float)HelpWidth));
 		}
 		else
 		{
@@ -530,8 +540,8 @@ void CScreenPostload::OnFocus(LTBOOL bFocus)
 
 		m_pContinueStr->SetColor(m_nContinueColor);
 		m_pContinueStr->SetCharScreenHeight(nFontSize);
-		x = (float)ContinuePos.x * g_pInterfaceResMgr->GetXRatio();
-		y = (float)ContinuePos.y * g_pInterfaceResMgr->GetYRatio();
+		x = fBoxLeft + (float)ContinuePos.x * fBoxScale;
+		y = fBoxTop + (float)ContinuePos.y * fBoxScale;
 		m_pContinueStr->SetPosition(x,y);
 
 		s_bFlash = false;
@@ -697,6 +707,7 @@ LTBOOL CScreenPostload::Render(HSURFACE hDestSurf)
 		}
 	}
 
+	g_pInterfaceResMgr->DrawLoadingMargins();
 	if (m_pMissionNameStr)
 		m_pMissionNameStr->Render();
 	if (m_pLevelNameStr)

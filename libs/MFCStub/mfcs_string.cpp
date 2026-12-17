@@ -47,6 +47,17 @@ void CString::FormatV(LPCTSTR pFormat, va_list args)
 	if (!pFormat)
 		return;
 
+#ifdef LT_LINUX_PORT
+    va_list copy;
+    va_copy(copy,args);
+    int n = vsnprintf(nullptr,0,pFormat,copy);
+    va_end(copy);
+    if(n < 0) return;
+    va_copy(copy,args);
+    vsnprintf(GetBuffer(n+1),n+1,pFormat,copy);
+    va_end(copy);
+    ReleaseBuffer();
+#else
 	va_list argListSave = args;
 
 	// make a guess at the maximum length of the resulting string
@@ -223,6 +234,7 @@ void CString::FormatV(LPCTSTR pFormat, va_list args)
 	ReleaseBuffer();
 
 	va_end(argListSave);
+#endif
 }
 
 void CString::Format(LPCTSTR pFormat, ...)

@@ -34,19 +34,20 @@ void LTLibraryLoader::CloseLibrary(const HLTMODULE hModule)
 
 bool LTLibraryLoader::IsLibraryLoaded(const char* pFileName)
 {
-	void* hModule = ::dlopen(pFileName, RTLD_NOLOAD);
-
-	return !!hModule;
+	void* hModule = ::dlopen(pFileName, RTLD_NOLOAD | RTLD_NOW);
+	if (!hModule) return false;
+	::dlclose(hModule);
+	return true;
 }
 
 HLTMODULE LTLibraryLoader::GetLibraryHandle(const char* pFileName)
 {
-	return ::dlopen(pFileName, RTLD_NOLOAD);
+	return ::dlopen(pFileName, RTLD_NOLOAD | RTLD_NOW);
 }
 
 HLTMODULE LTLibraryLoader::GetMainHandle()
 {
-	return ::dlopen(NULL, 0);
+	return ::dlopen(NULL, RTLD_NOW);
 }
 
 HLTPROC LTLibraryLoader::GetProcAddress(HLTMODULE hModule, const char* pProcName)

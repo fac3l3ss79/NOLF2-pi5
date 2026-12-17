@@ -22,6 +22,8 @@
 #include "ServerSoundMgr.h"
 #include <stdio.h>
 #include "AIUtils.h"
+#include "ServerMissionMgr.h"
+#include <stdlib.h>
 
 LINKFROM_MODULE( Trigger );
 
@@ -198,6 +200,7 @@ Trigger::Trigger() : GameBase()
 	m_nPlayerKeyID			= KEY_INVALID_ID;
     m_bAITriggerable        = LTFALSE;
     m_bLocked               = LTFALSE;
+	m_bPendingMsgTrigger = LTFALSE;
     m_hstrAIName            = LTNULL;
     m_bBodyTriggerable      = LTFALSE;
     m_hstrBodyName          = LTNULL;
@@ -357,6 +360,23 @@ uint32 Trigger::EngineMessageFn(uint32 messageID, void *pData, LTFLOAT fData)
 //
 // ----------------------------------------------------------------------- //
 
+// Backport of upstream 0.6.1: only c08s04 needs locked scripted messages
+// replayed. Other levels rely on locked triggers discarding them.
+static bool TrigLatchAllowedHere()
+{
+	if (getenv("LT_NO_TRIGGER_LATCH"))
+		return false;
+	const char *pWorld = g_pServerMissionMgr ? g_pServerMissionMgr->GetCurrentWorldName() : LTNULL;
+	if (!pWorld || !*pWorld)
+		return false;
+	const char *pBase = pWorld;
+	for (const char *p = pWorld; *p; ++p)
+		if (*p == '/' || *p == '\\')
+			pBase = p + 1;
+	return _strnicmp(pBase, "c08s04", 6) == 0 &&
+		(pBase[6] == '\0' || pBase[6] == '.');
+}
+
 bool Trigger::OnTrigger(HOBJECT hSender, const CParsedMsg &cMsg)
 {
 	static CParsedMsg::CToken s_cTok_Trigger(g_szTrigger);
@@ -367,6 +387,12 @@ bool Trigger::OnTrigger(HOBJECT hSender, const CParsedMsg &cMsg)
 
 	if (cMsg.GetArg(0) == s_cTok_Trigger)
 	{
+		if (m_bLocked && TrigLatchAllowedHere())
+		{
+			m_bPendingMsgTrigger = LTTRUE;
+			// Do not consume the trigger's delay on a refused activation.
+			return true;
+		}
         DoTrigger(hSender, LTFALSE);
 	}
 	else if (cMsg.GetArg(0) == s_cTok_Lock)  // See if we should lock the trigger...
@@ -378,6 +404,12 @@ bool Trigger::OnTrigger(HOBJECT hSender, const CParsedMsg &cMsg)
 	{
         m_bLocked = LTFALSE;
 		SendLockedMsg();
+		if (m_bPendingMsgTrigger)
+		{
+			m_bPendingMsgTrigger = LTFALSE;
+			if (TrigLatchAllowedHere())
+				DoTrigger(hSender, LTFALSE);
+		}
 	}
 	else
 		return GameBase::OnTrigger(hSender, cMsg);
@@ -1093,6 +1125,7 @@ void Trigger::Load(ILTMessage_Read *pMsg, uint32 dwLoadFlags)
     LOAD_BOOL(m_bAITriggerable);
     LOAD_BOOL(m_bBodyTriggerable);
     LOAD_BOOL(m_bLocked);
+	m_bPendingMsgTrigger = LTFALSE;
     LOAD_BOOL(m_bDelayingActivate);
     LOAD_BOOL(m_bWeightedTrigger);
     LOAD_BOOL(m_bTimedTrigger);

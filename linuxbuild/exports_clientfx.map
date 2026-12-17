@@ -1,0 +1,13 @@
+{
+ global:
+  SetMasterDatabase;
+  fxGetNum;
+  fxGetRef;
+  fxSetPlayer;
+  fxSetAppFocus;
+  fxDelete;
+  fxSetCreateFunction;
+  fxCreatePropList;
+  fxFreePropList;
+ local: *;
+};

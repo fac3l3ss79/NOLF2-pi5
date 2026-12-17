@@ -18,7 +18,8 @@ void yyerror(const char* szError);
 }
 
 %token ERROR_TOKEN
-%token PROPERTIES ANIMATIONS TRANSITIONS STRING BRACE_LEFT BRACE_RIGHT SET_ADD SET_REMOVE SET_CONSTANT SET_NOT COMMA
+%token PROPERTIES ANIMATIONS TRANSITIONS BRACE_LEFT BRACE_RIGHT SET_ADD SET_REMOVE SET_CONSTANT SET_NOT COMMA
+%token <szString> STRING
 %type <szString> string
 
 %%
@@ -120,9 +121,7 @@ property_set
 	;
 
 string
-	: STRING
-		{
-		}
+	: STRING { memcpy($$, $1, sizeof($$)); }
 	;
 
 %%

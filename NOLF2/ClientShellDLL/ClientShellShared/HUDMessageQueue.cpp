@@ -11,6 +11,8 @@
 #include "HUDMgr.h"
 #include "HUDMessageQueue.h"
 #include "InterfaceMgr.h"
+#include <stdlib.h>
+#include <stdio.h>
 
 
 const uint16 CHUDMessageQueue::kMaxHistory = 255;
@@ -435,6 +437,14 @@ void CHUDChatMsgQueue::AddMessage(const char *pszString, eChatMsgType type)
 	fmt.sString = pszString;
 	fmt.nTextColor = m_nMsgColors[type];
 	bool bHistoryOnly = (type == kMsgTransmission);
+	if (fmt.bUseScreenRatios && getenv("LT_TRACE_REWARD"))
+	{
+		fprintf(stderr, "[reward] screen=%ux%u anchor=(%.1f,%.1f) anchorY=%.1f%% fontScale=%.3f\n",
+			g_pInterfaceResMgr->GetScreenWidth(), g_pInterfaceResMgr->GetScreenHeight(),
+			(float)m_BasePos.x * g_pInterfaceResMgr->GetXRatio(),
+			(float)m_BasePos.y * g_pInterfaceResMgr->GetYRatio(),
+			100.0f * m_BasePos.y / 480.0f, g_pInterfaceResMgr->GetFontRatio());
+	}
 	CHUDMessageQueue::AddMessage(fmt,bHistoryOnly);
 
 }
@@ -497,12 +507,34 @@ void CHUDPickupMsgQueue::Render()
 	}
 }
 
+// The reward queue stacks upward from a lower-screen anchor.  Its original
+// authored horizontal position is retained.  A percentage avoids depending
+// on the fullscreen aspect ratio or a particular monitor resolution.
+static int RewardAnchorY(int nAuthoredY)
+{
+	double fPercent = 85.0;
+	const char *pszValue = getenv("LT_REWARD_Y");
+	if (pszValue && *pszValue)
+	{
+		char *pEnd = NULL;
+		const double fValue = strtod(pszValue, &pEnd);
+		if (pEnd != pszValue && *pEnd == '\0')
+		{
+			if (fValue == 0.0) return nAuthoredY;
+			if (fValue >= 10.0 && fValue <= 95.0) fPercent = fValue;
+		}
+	}
+	return (int)(480.0 * fPercent / 100.0 + 0.5);
+}
+
 void CHUDRewardMsgQueue::UpdateLayout()
 {
 	m_bTopJustify = LTFALSE;
 
 	char *pTag = "RewardMessageQueue";
 	m_BasePos = g_pLayoutMgr->GetPoint(pTag,"BasePos");
+	m_BasePos.y = RewardAnchorY(m_BasePos.y);
+	m_MsgFormat.bUseScreenRatios = true;
 
 	uint8 nFont = (uint8)g_pLayoutMgr->GetInt(pTag,"Font");
 

@@ -257,5 +257,5 @@ extern "C" int main(int argc, char** argv)
     // already run in Term()/dsi_Term(), so there is nothing left to flush.
     fflush(stdout);
     fflush(stderr);
-    _exit(0);
+    _exit(initResult == LT_OK ? 0 : 1);
 }

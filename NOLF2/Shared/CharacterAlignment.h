@@ -12,6 +12,8 @@
 #define __CHARACTER_ALIGNMENT_H__
 
 #pragma warning (disable : 4786)
+class ILTMessage_Write;
+class ILTMessage_Read;
 #include <string>
 #include <map>
 #include <vector>

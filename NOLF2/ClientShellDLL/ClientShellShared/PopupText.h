@@ -44,6 +44,12 @@ private:
 
 	bool	m_bWeaponsEnabled;
 
+	// Authored document dimensions and unscaled text inset.
+	LTIntPt m_DocumentSize;
+	LTIntPt m_DocumentTextOffset;
+	float m_fLayoutX, m_fLayoutY;
+	void RelayoutDocument();
+
 	CLTGUIFrame			m_Frame;
 	CLTGUITextCtrl		m_Text;
 /*

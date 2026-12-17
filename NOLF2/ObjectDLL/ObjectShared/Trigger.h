@@ -72,6 +72,8 @@ class Trigger : public GameBase
 		HSTRING		m_hstrBodyName;			// Name Body's that can trigger me
 
         LTBOOL		m_bLocked;              // Is this door locked?
+		// Runtime-only pending scripted message; preserve the saved-game format.
+		LTBOOL		m_bPendingMsgTrigger;
 
         LTBOOL		m_bDelayingActivate;    // Are we currently delaying activate
         LTFLOAT		m_fStartDelayTime;      // When did we start the delay

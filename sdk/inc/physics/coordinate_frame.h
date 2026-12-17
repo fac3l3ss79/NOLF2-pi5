@@ -976,7 +976,7 @@ public:
 	const LTVector3f TransformPointToLocal(  const LTVector3f& p ) const
 	{
 		//Translate to this frame's origin, then project onto this LTBasis
-		return TransformVectorToLocal( p - m_O );
+		return this->TransformVectorToLocal( p - m_O );
 	}
 
 	/*!

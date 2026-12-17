@@ -1,0 +1,6 @@
+{
+ global:
+  SetMasterDatabase;
+  ObjectDLLSetup;
+ local: *;
+};

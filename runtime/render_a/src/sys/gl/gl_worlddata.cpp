@@ -26,7 +26,11 @@
 #include "setupobject.h"        // LoadSprite (.spr-textured world sections)
 #include "de_sprite.h"          // Sprite/SpriteAnim frame data
 
+#ifdef LT_LINUX_PORT
+#include <GL/gl.h>
+#else
 #include <OpenGL/gl.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <math.h>       // fabsf (env-map scale)

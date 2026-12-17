@@ -42,6 +42,8 @@ CHUDMessage::CHUDMessage()
 	m_fAlpha = 1.0f;
 
 	m_bDropShadow = true;
+	m_bUseScreenRatios = false;
+	m_fScaleY = 1.0f;
 }
 
 
@@ -74,6 +76,7 @@ LTBOOL CHUDMessage::Create(MsgCreate &mc)
 	m_nFixedWidth = mc.nWidth;
 
 	m_bDropShadow = mc.bDropShadow;
+	m_bUseScreenRatios = mc.bUseScreenRatios;
 	
 	m_pText->SetColor(m_nTextColor);
 
@@ -153,7 +156,8 @@ void CHUDMessage::Update()
 	// Sanity checks...
 	if (!IsVisible()) return;
 
-	if (m_fScale != g_pInterfaceResMgr->GetXRatio())
+	if (m_fScale != g_pInterfaceResMgr->GetXRatio() ||
+		(m_bUseScreenRatios && m_fScaleY != g_pInterfaceResMgr->GetYRatio()))
 		SetScale(g_pInterfaceResMgr->GetXRatio());
 
 	if (m_fInitTime < 0.0f)
@@ -278,12 +282,44 @@ void CHUDMessage::SetBasePos ( LTIntPt pos )
 
 }
 
+// Only reward notifications opt into aspect-correct coordinates.  Existing
+// chat, pickup, pause, transmission and other HUD controls are unchanged.
+uint16 CHUDMessage::GetBaseHeight()
+{
+	if (!m_bUseScreenRatios)
+		return CLTGUICtrl::GetBaseHeight();
+
+	const float fY = g_pInterfaceResMgr->GetYRatio();
+	if (fY <= 0.0f)
+		return GetHeight();
+
+	// Convert the measured pixel height (plus drop shadow) back into the
+	// queue's reference coordinates, rounding up so lines cannot overlap.
+	const float fHeight = ((float)GetHeight() + (m_bDropShadow ? 2.0f : 0.0f)) / fY;
+	if (fHeight >= 65535.0f) return 65535;
+	uint16 nHeight = (uint16)fHeight;
+	return nHeight + (fHeight > (float)nHeight ? 1 : 0);
+}
+
 void CHUDMessage::SetScale(float fScale)
 {
+	if (m_bUseScreenRatios)
+		fScale = g_pInterfaceResMgr->GetXRatio();
 	CLTGUICtrl::SetScale(fScale);
+	m_fScaleY = m_bUseScreenRatios ? g_pInterfaceResMgr->GetYRatio() : m_fScale;
+	if (m_bUseScreenRatios)
+		m_pos.y = (int)(m_fScaleY * (float)m_basePos.y);
 	ScalePoly();
 	m_fImageGap = 4.0f * m_fScale;
-	m_nFontSize = (uint8)(m_fScale * (float)m_nBaseFontSize);
+	if (m_bUseScreenRatios)
+	{
+		float fFontSize = g_pInterfaceResMgr->GetFontRatio() * (float)m_nBaseFontSize;
+		if (fFontSize < 1.0f) fFontSize = 1.0f;
+		if (fFontSize > 255.0f) fFontSize = 255.0f;
+		m_nFontSize = (uint8)fFontSize;
+	}
+	else
+		m_nFontSize = (uint8)(m_fScale * (float)m_nBaseFontSize);
 	if (m_pText)
 	{
 		float x = (float)m_pos.x;
@@ -356,8 +392,9 @@ void CHUDMessage::ScalePoly()
 	}
 
 
-	m_imageSize.x = (int)((float)w * m_fScale);
-	m_imageSize.y = (int)((float)h * m_fScale);
+	const float fIconScale = m_bUseScreenRatios ? g_pInterfaceResMgr->GetFontRatio() : m_fScale;
+	m_imageSize.x = (int)((float)w * fIconScale);
+	m_imageSize.y = (int)((float)h * fIconScale);
 
 }
 
@@ -367,7 +404,7 @@ void CHUDMessage::JustifyPoly()
 	if (!m_hImage) return;
 
 	float x = (float)m_basePos.x * m_fScale;
-	float y = (float)m_basePos.y * m_fScale;
+	float y = (float)m_basePos.y * m_fScaleY;
 	float fw = (float)m_imageSize.x;
 	float fh = (float)m_imageSize.y;
 

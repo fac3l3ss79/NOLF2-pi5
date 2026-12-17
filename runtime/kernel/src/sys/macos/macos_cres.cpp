@@ -31,6 +31,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <vector>
+#include <string>
 
 static ILTClient *ilt_client_cres;
 define_holder(ILTClient, ilt_client_cres);

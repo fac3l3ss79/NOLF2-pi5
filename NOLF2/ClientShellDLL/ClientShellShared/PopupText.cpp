@@ -22,6 +22,7 @@ namespace
 CPopupText::CPopupText()
 {
 	m_bVisible			= LTFALSE;
+	m_fLayoutX = m_fLayoutY = -1.0f;
 	m_bUsePopupState	= true;
 	m_bWeaponsEnabled	= true;
 }
@@ -71,6 +72,9 @@ void CPopupText::Close()
 void CPopupText::Draw()
 {
 	if (!m_bVisible) return;
+	if (m_fLayoutX != g_pInterfaceResMgr->GetXRatio() ||
+		m_fLayoutY != g_pInterfaceResMgr->GetYRatio())
+		RelayoutDocument();
 
 	m_Frame.Render();
 	m_Text.Render();
@@ -84,16 +88,11 @@ void CPopupText::DisplayPopup(uint8 nPopupId, char *pText, uint32 nTextId)
 	if (!pPopup) return;
 
 	CUIFont *pFont = g_pInterfaceResMgr->GetFont(pPopup->nFont);
-	LTIntPt pos( (640 - pPopup->sSize.x) / 2, (480 - pPopup->sSize.y) / 2 );
+	m_DocumentSize = pPopup->sSize;
+	m_DocumentTextOffset = pPopup->sTextOffset;
 
 	m_Frame.SetFrame(g_pInterfaceResMgr->GetTexture(pPopup->szFrame));
 	m_Frame.SetSize(pPopup->sSize.x,pPopup->sSize.y);
-	m_Frame.SetBasePos(pos);
-	m_Frame.SetScale(g_pInterfaceResMgr->GetXRatio());
-
-
-	pos.x += pPopup->sTextOffset.x;
-	pos.y += pPopup->sTextOffset.y;
 
 	m_Text.SetScale(1.0f);
 
@@ -123,8 +122,7 @@ void CPopupText::DisplayPopup(uint8 nPopupId, char *pText, uint32 nTextId)
 	m_Text.SetFont(pFont,pPopup->nFontSize);
 	m_Text.SetColors(pPopup->argbTextColor,pPopup->argbTextColor,pPopup->argbTextColor);
 	m_Text.SetFixedWidth(pPopup->nTextWidth);
-	m_Text.SetBasePos(pos);
-	m_Text.SetScale(g_pInterfaceResMgr->GetXRatio());
+	RelayoutDocument();
 
 	m_bVisible = LTTRUE;
 
@@ -151,4 +149,28 @@ LTBOOL CPopupText::OnKeyDown(int key, int rep)
         return LTTRUE;
 	}
 	return LTFALSE;
+}
+
+
+// A document is a single composition, not an edge-anchored HUD widget.
+void CPopupText::RelayoutDocument()
+{
+	const float xRatio = g_pInterfaceResMgr->GetXRatio();
+	const float yRatio = g_pInterfaceResMgr->GetYRatio();
+	float scale = xRatio < yRatio ? xRatio : yRatio;
+	if (scale <= 0.0f)
+		return;
+
+	// CLTGUI controls scale their base position as well as their size.
+	LTIntPt pos((int)((640.0f * xRatio / scale - m_DocumentSize.x) * 0.5f),
+		(int)((480.0f * yRatio / scale - m_DocumentSize.y) * 0.5f));
+
+	m_Frame.SetBasePos(pos);
+	pos.x += m_DocumentTextOffset.x;
+	pos.y += m_DocumentTextOffset.y;
+	m_Text.SetBasePos(pos);
+	m_Frame.SetScale(scale);
+	m_Text.SetScale(scale);
+	m_fLayoutX = xRatio;
+	m_fLayoutY = yRatio;
 }

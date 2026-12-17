@@ -256,7 +256,11 @@ bool CClientFXDB::LoadFxDll()
 
 	const char *pModule = getenv("LT_CLIENTFX_MODULE");
 	if (!pModule || !pModule[0])
-		pModule = "./libClientFx.dylib";
+		#ifdef LT_LINUX_PORT
+        pModule = "./libClientFx.so";
+#else
+        pModule = "./libClientFx.dylib";
+#endif
 
 	void *pLib = dlopen(pModule, RTLD_NOW | RTLD_LOCAL);
 	if (!pLib)

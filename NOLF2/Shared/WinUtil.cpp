@@ -17,7 +17,28 @@
 #include <sys/time.h>
 #include <unistd.h>
 #include <dirent.h>
+#ifdef LT_LINUX_PORT
+#include <fstream>
+static int lt_CopyFile(const char* from, const char* to) {
+    struct stat a,b;
+    if(stat(from,&a)!=0) return -1;
+    if(stat(to,&b)==0 && a.st_dev==b.st_dev && a.st_ino==b.st_ino) return -1;
+    std::ifstream src(from, std::ios::binary);
+    if(!src) return -1;
+    std::ofstream dst(to, std::ios::binary|std::ios::trunc);
+    if(!dst) return -1;
+    char buf[16384];
+    while(src.read(buf,sizeof(buf)) || src.gcount()) {
+        dst.write(buf,src.gcount());
+        if(!dst) return -1;
+    }
+    dst.close();
+    if(src.bad() || !dst) return -1;
+    return 0;
+}
+#else
 #include <copyfile.h>
+#endif
 #include <string.h>
 
 BOOL CWinUtil::GetMoviesPath (char* strPath)
@@ -132,7 +153,11 @@ BOOL CWinUtil::CopyDir( char const* pSrc, char const* pDest )
 
 		snprintf( szDestFile, sizeof(szDestFile), "%s/%s", pDest, pEntry->d_name );
 		lt_NormalizePath( szDestFile );
-		if( copyfile( szSrcFile, szDestFile, NULL, COPYFILE_ALL ) != 0 )
+		#ifdef LT_LINUX_PORT
+        if(lt_CopyFile(szSrcFile,szDestFile)!=0)
+#else
+        if(copyfile(szSrcFile,szDestFile,NULL,COPYFILE_ALL)!=0)
+#endif
 		{
 			bOk = FALSE;
 			break;

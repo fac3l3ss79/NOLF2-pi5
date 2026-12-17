@@ -220,7 +220,7 @@ class CInterfaceMgr
 
         LTBOOL   Draw();
 
-		LTBOOL	 DrawSFX();
+		LTBOOL	 DrawSFX(bool bLoadingLayout = false);
 
         LTBOOL       ChangeState(GameState eNewState);
 		void		DebugChangeState(GameState eNewState);

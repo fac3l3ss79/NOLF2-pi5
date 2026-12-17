@@ -48,3 +48,8 @@ failedBuild.txt
 # The launcher falls back to a plain background when it is absent.
 # ---------------------------------------------------------------------------
 launcher/Resources/
+
+# Raspberry Pi build directories
+/build-rpi5*/
+/build/
+*.log
