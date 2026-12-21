@@ -4436,7 +4436,11 @@ LTBOOL CAI::FacePos(const LTVector& vTargetPos, LTFLOAT fRotationSpeed)
   	VEC_SUB(vDir, vTargetPos, m_vPos);
    	vDir.y = 0.0f; // Don't look up/down
 
- 	if ( vDir.MagSqr() < 1.f )
+	// [ARM64] "!(>= 1)" rather than "< 1": a target at the AI's own X/Z arrives here as NaN
+	// (FacePosMoving normalises a zero vector).  The retail x87 compare (OBJECT.LTO 0x1004d244,
+	// fcoms + test ah,1) takes NaN < 1 as true and ignores the request; on arm64 it is false,
+	// and the NaN became the AI's target rotation.
+	if ( !( vDir.MagSqr() >= 1.f ) )
    	{
  		// Ignore requests to to face a pos very close to where we already are.
  		// They are likely to make the AI pop the wrong direction.

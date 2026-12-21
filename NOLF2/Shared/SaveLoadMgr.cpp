@@ -20,6 +20,53 @@
 #include <time.h>
 #include "SaveLoadMgr.h"
 #include "VersionMgr.h"
+#ifdef LT_LINUX_PORT
+#include <cerrno>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+// Remove only the named entry inside an already opened directory. Do not
+// follow symbolic links, including links inside nested save folders.
+static bool RemoveProfileSaveEntry(int parent, const char *name)
+{
+	struct stat info;
+	if (fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) != 0)
+		return errno == ENOENT;
+	if (!S_ISDIR(info.st_mode))
+		return unlinkat(parent, name, 0) == 0 || errno == ENOENT;
+
+	int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	DIR *dir = fdopendir(fd);
+	if (!dir)
+	{
+		close(fd);
+		return false;
+	}
+
+	bool ok = true;
+	for (;;)
+	{
+		errno = 0;
+		struct dirent *entry = readdir(dir);
+		if (!entry)
+		{
+			if (errno != 0) ok = false;
+			break;
+		}
+		if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+			continue;
+		if (!RemoveProfileSaveEntry(dirfd(dir), entry->d_name))
+			ok = false;
+	}
+	closedir(dir);
+	return ok && (unlinkat(parent, name, AT_REMOVEDIR) == 0 || errno == ENOENT);
+}
+#endif
 
 
 // ----------------------------------------------------------------------- //
@@ -155,6 +202,19 @@ bool CSaveLoadMgr::DeleteSpecificSaveDir( const char *pName )
 {
 	if( !pName ) return false;
 
+#ifdef LT_LINUX_PORT
+	// Open the fixed save root and remove exactly one profile subtree.
+	// No shell command, no wildcards and no path traversal.
+	if (!*pName || strcmp(pName, ".") == 0 || strcmp(pName, "..") == 0 ||
+	    strchr(pName, '/') || strchr(pName, '\\'))
+		return false;
+	int root = open(SAVE_DIR, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (root < 0)
+		return errno == ENOENT;
+	const bool ok = RemoveProfileSaveEntry(root, pName);
+	close(root);
+	return ok;
+#else
 	// Delete the profile save root dir.  This deletes all the files and sub-folders.
 	if( CWinUtil::DirExist( GetProfileSaveDir( pName ) ))
 	{
@@ -163,6 +223,7 @@ bool CSaveLoadMgr::DeleteSpecificSaveDir( const char *pName )
 	}
 
 	return true;
+#endif
 }
 
 

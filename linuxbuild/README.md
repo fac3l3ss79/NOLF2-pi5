@@ -39,11 +39,12 @@ resolving their actual spelling. Retain the game's other original data files.
 ./linuxbuild/run.sh "$HOME/Games/NOLF2" 2>&1 | tee run-rpi5.log
 ```
 
-It runs from the game directory, defaults to a 1024x768 window, and sets the
-three native module paths; the original Windows DLLs are NOT loaded as Linux
+It runs from the game directory, defaults to a 1024x768 window if no saved
+mode or explicit override exists, and sets the three native module paths; the original Windows DLLs are NOT loaded as Linux
 code. The original cres.dll is read as a data resource for the interface text.
 The stock config is not automatically saved over (upstream opt-in is
-`LT_SAVE_CONFIG=1`). Back up game saves/configuration before enabling it.
+`LT_SAVE_CONFIG=1`). The Display menu separately saves its actual window mode
+to `nolf2-linux-video.cfg`; explicit startup environment switches override it. Back up game saves/configuration before enabling it.
 
 Optional settings:
 
@@ -59,6 +60,9 @@ If the OpenGL context cannot be created, run `glxinfo -B` from the actual deskto
 and check for the V3D renderer, not llvmpipe. The renderer is desktop OpenGL
 2.1 compatibility, **not GLES or Vulkan**. On a Wayland session the `x11`
 SDL backend requires XWayland; try it only if the default backend fails.
+
+For the current feature list, experimental renderer switches, Clang 14 build
+instructions, and update procedure, see the [main README](../README.md).
 
 ## Implementation changes
 
@@ -80,7 +84,8 @@ prove the retail game will play without errors. Pi desktop input, V3D rendering,
 audio, saved games, campaign progression, multiplayer and performance need
 actual hardware/assets testing. The SDL text-input bridge currently only
 forwards ASCII to the game's Win32-style character messages. This port uses an
-older upstream revision and does not have the later Metal-branch fixes.
+older upstream revision with selected later fixes backported to OpenGL; it
+does not include the Metal renderer.
 Upstream's licensing notice is unresolved; this patch only provides the changes
 needed for compatibility against the referenced public source tree. Consult
 upstream's README before redistributing binaries or source.
@@ -89,7 +94,11 @@ If compilation fails, preserve `build-rpi5.log`. If launch fails or crashes,
 provide `run-rpi5.log`, `uname -m`, `glxinfo -B`, and `file
 build-rpi5/client/Lithtech`; do not share retail asset files.
 
-## Verification performed for this patch
+## Historical verification of the initial Linux patch
+
+The results below describe the initial port, not a new verification of every
+later change. The latest combined changes still need an ARM64 build and
+retail-game regression test.
 
 * Linux x86-64: Clang 19 build of the engine and all three modules completed;
   the modules load via dlopen and their required export names are present.

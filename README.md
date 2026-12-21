@@ -19,6 +19,12 @@ This fork adapts [MatzeLoCal/NOLF2](https://github.com/MatzeLoCal/NOLF2), based 
 - Input handling fixes for interactive messages, popups and activation prompts; a targeted scripted-trigger fix for level `c08s04`.
 - Backported gameplay and ARM64 correctness fixes for snowmobile acceleration, landing damage, projectile debris, 64-bit damage flags and the widescreen hiding indicator; REZ-manager and legacy C++ compiler compatibility fixes.
 - Selected newer upstream improvements adapted to OpenGL rather than Metal: model colour tint and pickup glow; batched snowfall/grass rendering; world visibility checks for depth-disabled glow sprites to avoid synchronous GPU depth reads.
+- Widescreen cutscenes use horizontal FOV expansion (Hor+) rather than stretching or cropping the original 4:3 framing.
+- Linux profile deletion and associated save-directory handling, plus restoration of the pause caption while reading intelligence.
+- Additional ARM64 and gameplay robustness fixes, including finite-value checks for weapons, AI, movement and world intersections.
+- Experimental GLSL normal-map shading for water/polygrids and subtle animated synthetic ripples; this is not a full reconstruction of the original Direct3D water shader.
+- Sky-portal clipping limits sky rendering to the projected bounds of visible sky portals, with a conservative fallback.
+- The display menu enumerates SDL modes and useful window sizes, applies windowed/fullscreen resolution and VSync changes, and persists the actual window mode in `nolf2-linux-video.cfg`.
 
 The later rendering and mission backports remain experimental. The last item targets avoidable rendering stalls, including the reported slowdown in *The Proving Grounds*; actual FPS improvements depend on the scene, resolution and hardware. Snow and grass can add rendering cost.
 
@@ -119,7 +125,7 @@ BUILD_DIR="$PWD/build-rpi5-clang14" \
     bash linuxbuild/run.sh "$HOME/Games/NOLF2"
 ```
 
-The script selects the native modules, resolves the REZ files and changes into the retail game directory. The default window is 1024x768. The `BUILD_DIR` variable is essential if your build uses a different name from the script's default `build-rpi5`.
+The script selects the native modules, resolves the REZ files and changes into the retail game directory. If no saved video mode or environment override exists, the default is 1024x768 windowed. The `BUILD_DIR` variable is essential if your build uses a different name from the script's default `build-rpi5`.
 
 **Fullscreen:**
 
@@ -135,7 +141,9 @@ LT_WINDOW_SIZE=800x600 BUILD_DIR="$PWD/build-rpi5-clang14" \
     bash linuxbuild/run.sh "$HOME/Games/NOLF2"
 ```
 
-Fullscreen desktop mode follows the desktop's resolution. For FPS comparisons, keep the same desktop resolution, graphics settings and saved-game location.
+Fullscreen desktop mode follows the desktop's resolution. The in-game Display menu can select a window size or a fullscreen mode; a supported non-native mode can use exclusive fullscreen where the SDL backend allows it, otherwise the engine falls back to desktop fullscreen. There is no separate internal render-resolution scaler. The last applied window mode is stored in the game directory in `nolf2-linux-video.cfg`. Explicit launch switches override the saved preference; to force a window, use `LT_FULLSCREEN=0 LT_WINDOW_SIZE=1024x768`. VSync is subject to driver support.
+
+For FPS comparisons, keep the same actual drawable resolution, graphics settings and saved-game location.
 
 ### Optional: copy the native binaries into the game directory
 
@@ -159,8 +167,12 @@ Set the environment variable before the launch command. Normally no overrides ar
 
 | Variable | Purpose |
 | --- | --- |
-| `LT_FULLSCREEN=1` | Fullscreen desktop |
-| `LT_WINDOW_SIZE=1024x768` | Window dimensions |
+| `LT_FULLSCREEN=1` / `LT_FULLSCREEN=0` | Force fullscreen desktop / windowed startup |
+| `LT_WINDOW_SIZE=1024x768` | Override the startup window dimensions |
+| `LT_CINEMA_HORPLUS=0` | Restore the previous cinematic FOV calculation |
+| `LT_PG_NO_BUMP=1` | Disable the experimental water normal-map shader |
+| `LT_PG_RIPPLES=0` | Disable the added synthetic ripples |
+| `LT_SKYPORTALS=0` | Disable the new sky-portal clipping for comparison |
 | `SDL_VIDEODRIVER=x11` | Try X11/XWayland if the default SDL video backend fails |
 | `LT_SAVE_CONFIG=1` | Opt into writing the engine configuration; back it up first |
 | `LT_TRACE_SUBTITLES=1` | Log subtitle layout diagnostics |
@@ -223,7 +235,9 @@ If using a standalone copy, reinstall the engine and all matching modules after 
 ## Known limitations
 
 - Experimental single-player port; complete campaign progression, all scripted events, game saves, multiplayer and all hardware/driver combinations have not been exhaustively tested.
-- Some fullscreen HUD positioning, interaction prompts and legacy display-menu behaviour still require testing.
+- Some fullscreen HUD positioning, interaction prompts and display-menu behaviour still require testing. Fullscreen mode switching depends on SDL and the compositor.
+- Water normal maps, synthetic ripples and sky-portal clipping are experimental. Water may still look flatter than the original. Sky clipping is not general-purpose world occlusion culling.
+- The latest integrated patches were checked against this fork and selected logic was tested independently; a complete combined native ARM64 rebuild and retail gameplay regression test are still needed.
 - Snow and grass rendering is an OpenGL approximation; full per-flake dynamic lighting has not been implemented. Ordinary smoke/fire use a separate particle renderer.
 - The faster glow-sprite visibility method may handle occlusion by movable models differently from the older depth-buffer method.
 - Linux text input is currently limited to the supported legacy character-message path; non-ASCII input may need further work.

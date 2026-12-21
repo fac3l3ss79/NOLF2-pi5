@@ -122,7 +122,7 @@ public:
 	// used with the cheat codes to adjust the proper position of the weapon
 	virtual LTVector      GetMuzzleOffset() const               
 	{ 
-		if (!m_pWeapon) return LTVector();
+		if (!m_pWeapon) return LTVector(0.0f, 0.0f, 0.0f);	// [ARM64] LTVector() is uninitialised
 		return m_pWeapon->vMuzzlePos;		
 	}
 
@@ -134,7 +134,7 @@ public:
 	
 	virtual LTVector      GetBreachOffset() const               
 	{ 
-		if (!m_pWeapon) return LTVector();
+		if (!m_pWeapon) return LTVector(0.0f, 0.0f, 0.0f);	// [ARM64] LTVector() is uninitialised
 		return m_pWeapon->vBreachOffset;		
 	}
 
@@ -146,7 +146,7 @@ public:
 	
 	virtual LTVector      GetWeaponOffset() const               
 	{ 
-		if (!m_pWeapon) return LTVector();
+		if (!m_pWeapon) return LTVector(0.0f, 0.0f, 0.0f);	// [ARM64] LTVector() is uninitialised
 		return m_pWeapon->vPos;		
 	}
 	

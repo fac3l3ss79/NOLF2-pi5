@@ -10,6 +10,9 @@
 #if defined(LT_MACOS) && defined(DE_CLIENT_COMPILE)
 #include "macos_input.h"   // key queue lives in the client's window layer
 #include "ltmacwindow.h"   // LTMacWin_RequestClose (our PostQuitMessage)
+#ifdef LT_LINUX_PORT
+#include "consolecommands.h"
+#endif
 #endif
 #include "stdlterror.h"
 #include "stringmgr.h"
@@ -260,12 +263,49 @@ LTRESULT dsi_GetRenderMode(RMode *pMode)
 // avoid pulling sys/win/render.h here. Client-only: the server links this file
 // too but has no renderer.
 LTRESULT r_InitRender(RMode *pMode);
+#ifdef LT_LINUX_PORT
+LTRESULT r_TermRender(int surfaceHandling, bool bUnLoadDLL);
+void dsi_OnClientShutdown(char *pMsg);
+#endif
 
 LTRESULT dsi_SetRenderMode(RMode *pMode)
 {
-	// Actually initialise the renderer (previously a no-op stub). The client
-	// shell triggers this via g_pLTClient->SetRenderMode() once the engine is up.
-	return r_InitRender(pMode);
+#ifdef LT_LINUX_PORT
+    if (!pMode) return LT_INVALIDPARAMS;
+    // OnEngineInitialized calls SetRenderMode with the retail config's size.
+    // The launcher already selected the real initial SDL drawable, so retain
+    // it on the first successful init (as the existing port always did).
+    static bool initialModeSet=false;
+    if (!initialModeSet) {
+        LTRESULT init=r_InitRender(pMode);
+        if (init==LT_OK) initialModeSet=true;
+        return init;
+    }
+    RMode oldMode = g_RMode;
+    const bool oldFull = LTMacWin_IsFullscreen();
+    LTCommandVar *var=cc_FindConsoleVar(&g_ClientConsoleState,"LinuxFullscreen");
+    const bool wantFull=var ? var->floatVal!=0.0f : oldFull;
+    // Back up live interface surfaces before changing the SDL drawable, just
+    // as the Windows mode-switch path does. Rebind the current world afterward.
+    LTRESULT result=r_TermRender(1,false);
+    if (result!=LT_OK) return result;
+    if (LTMacWin_ApplyDisplayMode((int)pMode->m_Width,(int)pMode->m_Height,wantFull))
+    {
+        result=r_InitRender(pMode);
+        if (result==LT_OK) {
+            LTMacWin_SaveVideoMode(); // actual mode, including desktop fallback
+            return LT_OK;
+        }
+    }
+    // A failed change must not leave the renderer down.
+    LTMacWin_ApplyDisplayMode((int)oldMode.m_Width,(int)oldMode.m_Height,oldFull);
+    if (r_InitRender(&oldMode)==LT_OK) return LT_KEPTSAMEMODE;
+    char error[]="Unable to restore the previous display mode.";
+    dsi_OnClientShutdown(error);
+    return LT_UNABLETORESTOREVIDEO;
+#else
+    return r_InitRender(pMode);
+#endif
 }
 #else
 LTRESULT dsi_SetRenderMode(RMode *pMode)

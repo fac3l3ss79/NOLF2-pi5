@@ -3252,7 +3252,9 @@ void CAIHumanStrategyCover2WayCorner::Update()
 			LTVector vDir = vTargetPos - m_pCoverNode->GetPos();
 			vDir.Normalize();
 
-			if ( vDir.Dot(m_pCoverNode->GetRight()) < 0.0f )
+			// [macOS] "!(>= 0)" rather than "< 0": NaN (target at the cover node) counts as true in the
+			// retail x87 compare (OBJECT.LTO 0x10123a2b, fcomps 0 + test ah,1).
+			if ( !( vDir.Dot(m_pCoverNode->GetRight()) >= 0.0f ) )
 			{
 				// Target is right of forward vector, so Step right
 
@@ -4588,7 +4590,9 @@ void CAIHumanStrategyShootBurst::UpdateAiming(HOBJECT hTarget)
 			vDir.y = 0.0f;
 			vDir.Normalize();
 
-			if ( vDir.Dot(GetAI()->GetTorsoForward()) < 0.70f )
+			// [macOS] "!(>=)" rather than "<": a target at the AI's own X/Z gives a NaN direction.  The
+			// retail x87 compare (OBJECT.LTO 0x1012526a, fcomps + test ah,1) takes NaN < 0.7 as true = Aim.
+			if ( !( vDir.Dot(GetAI()->GetTorsoForward()) >= 0.70f ) )
 			{
 				Aim();
 			}

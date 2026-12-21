@@ -243,7 +243,9 @@ LTBOOL CAIHumanStrategyShootStream::Init(CAIHuman* pAIHuman)
 			vDir.y = 0.0f;
 			vDir.Normalize();
 
-			if ( vDir.Dot(GetAI()->GetTorsoForward()) < 0.70f )
+			// [macOS] "!(>=)" rather than "<": a target at the AI's own X/Z gives a NaN direction.  The
+			// retail x87 compare (OBJECT.LTO 0x1011db09, fcomps + test ah,1) takes NaN < 0.7 as true = Aim.
+			if ( !( vDir.Dot(GetAI()->GetTorsoForward()) >= 0.70f ) )
 			{
 				Aim();
 			}

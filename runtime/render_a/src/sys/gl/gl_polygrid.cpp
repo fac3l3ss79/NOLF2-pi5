@@ -12,10 +12,9 @@
 //           Authority: d3d_DrawPolyGrid (sys/d3d/drawpolygrid.cpp:635). This
 //           ports its FIXED-FUNCTION paths: the plain textured path AND the
 //           ENVIRONMENT-MAP path with the Fresnel alpha term. The pixel-shader
-//           branches (ps\envbumpmap.psh bump mapping, D3DX effect shaders) are
-//           not implemented; a grid that asks for bump mapping falls back to the
-//           env-map path, which is exactly what D3D does when the shader fails
-//           to load (drawpolygrid.cpp:780-784).
+//           path for normal-map sprites is approximated with GLSL on Linux.
+//           D3DX effect shaders and other bump-map combinations are still
+//           unsupported; the fixed-function env-map path remains the fallback.
 //
 // ----------------------------------------------------------------------- //
 
@@ -28,7 +27,11 @@
 #include "gl_worlddata.h"    // GLWorld_ApplyObjectFog / GLWorld_RestoreSceneFog
 #include "gl_polygrid.h"
 #ifdef LT_LINUX_PORT
+#ifndef GL_GLEXT_PROTOTYPES
+#define GL_GLEXT_PROTOTYPES 1
+#endif
 #include <GL/gl.h>
+#include <GL/glext.h>
 #else
 #include <OpenGL/gl.h>
 #endif
@@ -226,6 +229,349 @@ CGLFresnelTable s_FresnelTable;
 		glPushMatrix();
 		glMultMatrixf(aM);
 	}
+
+#ifdef LT_LINUX_PORT
+	// The D3D bump-mapped polygrid path uses a normal-map sprite and an
+	// environment texture. A flat height field is valid in that path: the
+	// animated normal texture supplies the surface detail, not the mesh.
+	// Use compatibility GLSL so the rest of the fixed-function renderer is
+	// untouched (including non-normal-mapped river polygrids).
+	const char *s_kWaterVS = R"GLSL(#version 120
+uniform float uUVScale;
+uniform vec2 uUVOffset;
+uniform float uRippleAmplitude;
+uniform float uRippleTime;
+uniform vec2 uHalfDims;
+varying vec3 vEye;
+varying vec3 vNormal;
+varying vec3 vRight;
+varying vec3 vForward;
+varying vec2 vUV;
+varying vec4 vColor;
+void main()
+{
+    vec4 vertex = gl_Vertex;
+    vec3 normal = gl_Normal;
+    if (uRippleAmplitude > 0.0)
+    {
+        // Renderer-only fallback for otherwise flat, normal-mapped water.
+        // Leave the authored grid and its gameplay physics untouched.
+        vec2 k1 = vec2(0.055, 0.032);
+        vec2 k2 = vec2(-0.032, 0.077);
+        float a = dot(vertex.xz, k1) + uRippleTime * 1.85;
+        float b = dot(vertex.xz, k2) - uRippleTime * 2.35;
+        float edge = min(uHalfDims.x - abs(vertex.x),
+                         uHalfDims.y - abs(vertex.z));
+        float fade = smoothstep(0.0, 40.0, edge);
+        float amp = uRippleAmplitude * fade;
+        vertex.y += amp * (0.65 * sin(a) + 0.35 * sin(b));
+        vec2 slope = amp * (0.65 * k1 * cos(a) + 0.35 * k2 * cos(b));
+        normal = normalize(vec3(-slope.x, 1.0, -slope.y));
+    }
+    vec4 pos = gl_ModelViewMatrix * vertex;
+    gl_Position = gl_ModelViewProjectionMatrix * vertex;
+    vEye = pos.xyz;
+    vNormal = gl_NormalMatrix * normal;
+    // Match D3D's flat GenerateBasisSpace: right = -X, forward = +Z.
+    vRight = gl_NormalMatrix * vec3(-1.0, 0.0, 0.0);
+    vForward = gl_NormalMatrix * vec3(0.0, 0.0, 1.0);
+    vUV = gl_MultiTexCoord0.xy * uUVScale + uUVOffset;
+    vColor = gl_Color;
+}
+)GLSL";
+
+	const char *s_kWaterFS = R"GLSL(
+uniform sampler2D uNormalMap;
+#if ENV_CUBE
+uniform samplerCube uEnv;
+#else
+uniform sampler2D uEnv;
+#endif
+uniform mat3 uEyeToWorld;
+uniform float uStrength;
+uniform int uFogEnabled;
+uniform int uRippleFresnel;
+uniform vec3 uFresnelParams; // volume IOR, base reflectance, object alpha
+uniform int uDebug;
+varying vec3 vEye;
+varying vec3 vNormal;
+varying vec3 vRight;
+varying vec3 vForward;
+varying vec2 vUV;
+varying vec4 vColor;
+void main()
+{
+    vec3 n = normalize(vNormal);
+    vec3 t = normalize(vRight - n * dot(vRight, n));
+    vec3 b = normalize(vForward - n * dot(vForward, n));
+    vec3 texNormal = texture2D(uNormalMap, vUV).rgb;
+    if (uDebug == 1)
+    {
+        gl_FragColor = vec4(texNormal, 1.0);
+        return;
+    }
+    vec3 bump = texNormal * 2.0 - 1.0;
+    // Tangent-space normal, kept in the upper hemisphere.
+    n = normalize(n * max(bump.z, 0.05) +
+                  (t * bump.x + b * bump.y) * uStrength);
+    if (uDebug == 2)
+    {
+        gl_FragColor = vec4(n * 0.5 + 0.5, 1.0);
+        return;
+    }
+    vec3 r = uEyeToWorld * reflect(normalize(vEye), n);
+    float alpha = vColor.a;
+    if (uRippleFresnel != 0)
+    {
+        // Use the animated normal for local Fresnel variation; the old
+        // per-vertex alpha is constant over a flat, undisturbed grid.
+        float c = clamp(abs(dot(normalize(vEye), n)), 0.0, 1.0);
+        float eta = max(uFresnelParams.x / 1.0003, 1.0);
+        float g = sqrt(max(eta * eta + c * c - 1.0, 0.000001));
+        float rs = (g - c) / max(g + c, 0.000001);
+        float rp = (c * (g + c) - 1.0) / max(c * (g - c) + 1.0, 0.000001);
+        alpha = clamp(0.5 * rs * rs * (1.0 + rp * rp)
+                      + uFresnelParams.y, 0.0, 1.0) * uFresnelParams.z;
+    }
+#if ENV_CUBE
+    vec3 color = textureCube(uEnv, r).rgb * vColor.rgb;
+#else
+    vec3 color = texture2D(uEnv, r.xz * 0.5 + 0.5).rgb * vColor.rgb;
+#endif
+    if (uFogEnabled != 0)
+    {
+        float fog = clamp((gl_Fog.end - abs(vEye.z)) * gl_Fog.scale, 0.0, 1.0);
+        color = mix(gl_Fog.color.rgb, color, fog);
+    }
+    gl_FragColor = vec4(color, alpha);
+}
+)GLSL";
+
+	GLuint glpg_CompileWaterShader(GLenum type, const char *source, bool cube)
+	{
+		GLuint shader = glCreateShader(type);
+		if (!shader)
+			return 0;
+		const char *parts[] = { "#version 120\n",
+			cube ? "#define ENV_CUBE 1\n" : "#define ENV_CUBE 0\n", source };
+		if (type == GL_FRAGMENT_SHADER)
+			glShaderSource(shader, 3, parts, NULL);
+		else
+			glShaderSource(shader, 1, &source, NULL);
+		glCompileShader(shader);
+		GLint ok = GL_FALSE;
+		glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+		if (!ok)
+		{
+			GLchar log[2048] = {};
+			glGetShaderInfoLog(shader, sizeof(log), NULL, log);
+			fprintf(stderr, "[glpg] water shader compile failed: %s\n", log);
+			glDeleteShader(shader);
+			return 0;
+		}
+		return shader;
+	}
+
+	GLuint glpg_GetWaterProgram(bool cube)
+	{
+		// Once per variant/context, not per grid or per frame. If GLSL isn't
+		// supported, keep the old reflection path instead of breaking rendering.
+		static GLuint programs[2] = { 0, 0 };
+		static bool tried[2] = { false, false };
+		const int i = cube ? 1 : 0;
+		// glIsProgram also detects a destroyed/recreated GL context after success.
+		if (programs[i] && !glIsProgram(programs[i]))
+		{
+			programs[i] = 0;
+			tried[i] = false;
+		}
+		if (tried[i])
+			return programs[i];
+		tried[i] = true;
+		GLuint vs = glpg_CompileWaterShader(GL_VERTEX_SHADER, s_kWaterVS, cube);
+		GLuint fs = glpg_CompileWaterShader(GL_FRAGMENT_SHADER, s_kWaterFS, cube);
+		if (vs && fs)
+		{
+			GLuint program = glCreateProgram();
+			if (program)
+			{
+				glAttachShader(program, vs);
+				glAttachShader(program, fs);
+				glLinkProgram(program);
+				GLint ok = GL_FALSE;
+				glGetProgramiv(program, GL_LINK_STATUS, &ok);
+				if (ok)
+				{
+					programs[i] = program;
+					fprintf(stderr, "[glpg] normal-map water shader linked (%s env)\n",
+					        cube ? "cube" : "2D");
+				}
+				else
+				{
+					GLchar log[2048] = {};
+					glGetProgramInfoLog(program, sizeof(log), NULL, log);
+					fprintf(stderr, "[glpg] water shader link failed: %s\n", log);
+					glDeleteProgram(program);
+				}
+			}
+		}
+		if (vs) glDeleteShader(vs);
+		if (fs) glDeleteShader(fs);
+		return programs[i];
+	}
+
+	bool glpg_DrawNormalMappedGrid(LTPolyGrid *pGrid, SharedTexture *pNormal,
+	                              GLuint normalName, GLuint envName, bool cube,
+	                              uint32 nVerts, bool bLog)
+	{
+		const char *disabled = getenv("LT_PG_NO_BUMP");
+		if (disabled && atoi(disabled) != 0)
+			return false;
+		GLuint program = glpg_GetWaterProgram(cube);
+		if (!program)
+			return false;
+
+		float scale, detailCos, detailSin;
+		GLTex_GetDetailParams(pNormal, scale, detailCos, detailSin);
+		if (!(scale > 0.0f && scale < 4096.0f))
+			scale = 1.0f;
+		// D3D scales the pan BEFORE wrapping it, so nonintegral detail
+		// scales need an offset in addition to scaling the existing UVs.
+		const float uOffset = (float)(fmod(pGrid->m_xPan * scale, 1.0) -
+		                             fmod(pGrid->m_xPan, 1.0) * scale);
+		const float vOffset = (float)(fmod(pGrid->m_yPan * scale, 1.0) -
+		                             fmod(pGrid->m_yPan, 1.0) * scale);
+		float strength = 1.0f;
+		if (const char *value = getenv("LT_PG_BUMP_STRENGTH"))
+			strength = (float)atof(value);
+		if (!(strength >= 0.0f && strength <= 4.0f))
+			strength = 1.0f;
+
+		// Check the emitted height field, not the sprite texture. A
+		// functioning prop-wave grid never needs the procedural fallback.
+		bool flat = nVerts > 0;
+		const float firstY = flat ? s_vPos[1] : 0.0f;
+		for (uint32 i = 1; flat && i < nVerts; ++i)
+			flat = fabsf(s_vPos[i * 3 + 1] - firstY) < 0.0001f;
+
+		float ripple = 1.0f;
+		if (const char *value = getenv("LT_PG_RIPPLES"))
+			ripple = (float)atof(value);
+		if (!(ripple >= 0.0f && ripple <= 3.0f))
+			ripple = 1.0f;
+		const LTVector &dims = pGrid->GetDims();
+		const bool fresnel = (pGrid->m_nPGFlags & PG_FRESNEL) != 0;
+		// Restrict this fallback to flat, water-like Fresnel grids. Do not
+		// displace ice/other materials, non-flat grids or the river path.
+		const bool water = fresnel && pGrid->m_fFresnelVolumeIOR >= 1.15f
+		                   && pGrid->m_fFresnelVolumeIOR <= 1.60f;
+		const float dy = fabsf(dims.y);
+		const float amp = flat && water
+			? LTMIN(dy * 0.90f, LTMIN(2.5f, dy * 0.45f) * ripple)
+			: 0.0f;
+		const float time = g_pClientMgr->m_CurTime;
+		int debug = 0;
+		if (const char *value = getenv("LT_PG_BUMP_DEBUG"))
+			debug = atoi(value);
+
+		GLint oldProgram, oldActive, oldClient, oldMatrix;
+		glGetIntegerv(GL_CURRENT_PROGRAM, &oldProgram);
+		glGetIntegerv(GL_ACTIVE_TEXTURE, &oldActive);
+		glGetIntegerv(GL_CLIENT_ACTIVE_TEXTURE, &oldClient);
+		glGetIntegerv(GL_MATRIX_MODE, &oldMatrix);
+		glPushAttrib(GL_TEXTURE_BIT | GL_ENABLE_BIT | GL_CURRENT_BIT);
+		glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
+
+		glUseProgram(program);
+		glUniform1i(glGetUniformLocation(program, "uNormalMap"), 0);
+		glUniform1i(glGetUniformLocation(program, "uEnv"), 1);
+		glUniform1f(glGetUniformLocation(program, "uUVScale"), scale);
+		glUniform2f(glGetUniformLocation(program, "uUVOffset"), uOffset, vOffset);
+		glUniform1f(glGetUniformLocation(program, "uStrength"), strength);
+		glUniform1f(glGetUniformLocation(program, "uRippleAmplitude"), amp);
+		glUniform1f(glGetUniformLocation(program, "uRippleTime"), time);
+		glUniform2f(glGetUniformLocation(program, "uHalfDims"), fabsf(dims.x), fabsf(dims.z));
+		glUniform1i(glGetUniformLocation(program, "uRippleFresnel"), amp > 0.0f ? 1 : 0);
+		glUniform3f(glGetUniformLocation(program, "uFresnelParams"),
+		            pGrid->m_fFresnelVolumeIOR, pGrid->m_fBaseReflection,
+		            (float)pGrid->m_ColorA / 255.0f);
+		glUniform1i(glGetUniformLocation(program, "uDebug"), debug);
+		glUniform1i(glGetUniformLocation(program, "uFogEnabled"),
+		            glIsEnabled(GL_FOG) ? 1 : 0);
+		// Eye -> world: the view negates the forward axis (see fixed path).
+		const GLfloat rotation[9] = {
+			s_vCamRight.x, s_vCamRight.y, s_vCamRight.z,
+			s_vCamUp.x, s_vCamUp.y, s_vCamUp.z,
+			-s_vCamForward.x, -s_vCamForward.y, -s_vCamForward.z
+		};
+		glUniformMatrix3fv(glGetUniformLocation(program, "uEyeToWorld"), 1,
+		                   GL_FALSE, rotation);
+
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, normalName);
+		GLint normalS, normalT;
+		glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &normalS);
+		glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &normalT);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+
+		glActiveTexture(GL_TEXTURE1);
+		const GLenum target = cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
+		glBindTexture(target, envName);
+		GLint envS, envT, envR = GL_CLAMP_TO_EDGE;
+		glGetTexParameteriv(target, GL_TEXTURE_WRAP_S, &envS);
+		glGetTexParameteriv(target, GL_TEXTURE_WRAP_T, &envT);
+		if (cube) glGetTexParameteriv(target, GL_TEXTURE_WRAP_R, &envR);
+		glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		if (cube) glTexParameteri(target, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+
+		glpg_PushGridTransform(pGrid);
+		glClientActiveTexture(GL_TEXTURE0);
+		glEnableClientState(GL_VERTEX_ARRAY);
+		glEnableClientState(GL_COLOR_ARRAY);
+		glEnableClientState(GL_NORMAL_ARRAY);
+		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+		glVertexPointer(3, GL_FLOAT, 0, &s_vPos[0]);
+		glColorPointer(4, GL_UNSIGNED_BYTE, 0, &s_vColor[0]);
+		glNormalPointer(GL_FLOAT, 0, &s_vNormal[0]);
+		glTexCoordPointer(2, GL_FLOAT, 0, &s_vUV[0]);
+		glDrawElements(GL_TRIANGLES, (GLsizei)pGrid->m_nIndices,
+		               GL_UNSIGNED_SHORT, pGrid->m_Indices);
+		glPopMatrix();
+
+		glTexParameteri(target, GL_TEXTURE_WRAP_S, envS);
+		glTexParameteri(target, GL_TEXTURE_WRAP_T, envT);
+		if (cube) glTexParameteri(target, GL_TEXTURE_WRAP_R, envR);
+		glActiveTexture(GL_TEXTURE0);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, normalS);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, normalT);
+		glUseProgram((GLuint)oldProgram);
+		glPopClientAttrib();
+		glPopAttrib();
+		glActiveTexture((GLenum)oldActive);
+		glClientActiveTexture((GLenum)oldClient);
+		glMatrixMode((GLenum)oldMatrix);
+
+		// Optional heartbeat: identifies whether the original normal-map
+		// sprite or UV panning actually advances across frames.
+		static unsigned s_nTraceDraws = 0;
+		const char *trace = getenv("LT_PG_TRACE_BUMP");
+		if (bLog || (trace && atoi(trace) != 0 && (++s_nTraceDraws % 120) == 0))
+			fprintf(stderr, "[glpg] ripple: grid=%ux%u flat=%d amp=%.3f time=%.3f normal=%u (%s) pan=%.4f,%.4f uvscale=%.4f,%.4f env=%u debug=%d\n",
+			        pGrid->m_Width, pGrid->m_Height, flat ? 1 : 0,
+			        amp, time, normalName, GLTex_GetTexName(pNormal),
+			        pGrid->m_xPan, pGrid->m_yPan, pGrid->m_xScale,
+			        pGrid->m_yScale, envName, debug);
+
+		if (bLog)
+			fprintf(stderr, "[glpg] normal-map water shader: %ux%u normal=%u (%s) env=%u %s scale=%.3f strength=%.2f\n",
+			        pGrid->m_Width, pGrid->m_Height, normalName,
+			        GLTex_GetTexName(pNormal), envName, cube ? "cube" : "2D",
+			        scale, strength);
+		return true;
+	}
+#endif
 
 	// --------------------------------------------------------------------
 	// One grid. Returns false if it had nothing drawable.
@@ -671,20 +1017,20 @@ CGLFresnelTable s_FresnelTable;
 		// --- Texture: the grid animates its texture through a sprite, exactly
 		// like an OT_SPRITE (LTPolyGrid::m_pSprite / m_SpriteTracker).
 		GLuint nTexName = 0;
+		SharedTexture *pSpriteTex = NULL;
 		if (pGrid->m_pSprite && pGrid->m_SpriteTracker.m_pCurFrame)
 		{
-			SharedTexture *pTex = pGrid->m_SpriteTracker.m_pCurFrame->m_pTex;
-			if (pTex)
-				nTexName = GLTex_GetName(pTex);
+			pSpriteTex = pGrid->m_SpriteTracker.m_pCurFrame->m_pTex;
+			if (pSpriteTex)
+				nTexName = GLTex_GetName(pSpriteTex);
 		}
 
-		// ★ PG_NORMALMAPSPRITE: "the sprite surface of the polygrid is entirely a
-		// normal map, and if not rendering with bump mapping, to NOT USE ANY
-		// TEXTURE" (iltclient.h:104). We never render with bump mapping (no pixel
-		// shaders), so this sprite must be dropped — otherwise the water is
-		// textured with a raw normal map, i.e. a lilac bumpy sheet. c01's
-		// cinematic grid sets this flag; C01S01's river does not.
+		// Keep the sprite's GL name for bump mapping; never display its RGB
+		// normal data directly as an albedo texture on the fixed path.
 		const bool bNormalMapSprite = (pGrid->m_nPGFlags & PG_NORMALMAPSPRITE) != 0;
+#ifdef LT_LINUX_PORT
+		const GLuint nNormalName = bNormalMapSprite ? nTexName : 0;
+#endif
 		if (bNormalMapSprite)
 			nTexName = 0;
 
@@ -722,6 +1068,18 @@ CGLFresnelTable s_FresnelTable;
 				s_vColor[i * 4 + 3] = 255;
 			}
 		}
+
+#ifdef LT_LINUX_PORT
+		// Only the normal-map sprite path changes. The old river renderer,
+		// LT_PG_WIRE and LT_PG_NOENV retain their previous behavior.
+		if (bNormalMapSprite && bEnvMap && nNormalName &&
+		    !GLTex_IsCubeMap(pSpriteTex) &&
+		    glpg_DrawNormalMappedGrid(pGrid, pSpriteTex, nNormalName,
+		                              nEnvName, bEnvCube, nOut, bLog))
+			return true;
+		if (bLog && bNormalMapSprite && bEnvMap && !nNormalName)
+			fprintf(stderr, "[glpg] normal-map water sprite unavailable; using fixed reflection\n");
+#endif
 
 		// The reflection lives on whichever unit is free: unit 0 on its own, or
 		// unit 1 when LT_PG_ENVBASE also wants the base texture underneath.

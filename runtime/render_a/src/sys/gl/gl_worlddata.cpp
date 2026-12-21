@@ -19,6 +19,7 @@
 #include "lightmapdefs.h"       // LIGHTMAP_MAX_TOTAL_PIXELS
 #include "lightmap_compress.h"  // DecompressLMData (RLE 24-bit)
 #include "gl_worlddata.h"
+#include "gl_skyclip.h"
 #include "gl_polygrid.h"   // GLPolyGrid_ArmCensus (per-world census)
 #include "gl_model.h"
 #include "gl_texture.h"
@@ -109,6 +110,7 @@ struct GLWLightGroup
 struct GLWBlock
 {
 	LTVector m_vCenter, m_vHalfDims;
+	std::vector<std::vector<LTVector> > m_aSkyPortals;
 	std::vector<GLWSection> m_aSections;
 	std::vector<GLWVertex>  m_aVertices;
 	std::vector<uint32>     m_aIndices;
@@ -1107,11 +1109,22 @@ static bool glw_LoadBlock(ILTStream *pStream, GLWBlock &cBlock)
 	g_nTotalVerts += nVertexCount;
 	g_nTotalTris  += nTriCount;
 
-	// Sky portals
+	// Keep the authored portal vertices. Consume the same vertex/plane record
+	// as glw_SkipGeometryPoly; the plane is not needed for screen clipping.
 	uint32 nSkyPortalCount;
 	*pStream >> nSkyPortalCount;
+	cBlock.m_aSkyPortals.reserve(nSkyPortalCount);
 	for (; nSkyPortalCount; --nSkyPortalCount)
-		glw_SkipGeometryPoly(pStream);
+	{
+		uint8 nVerts;
+		*pStream >> nVerts;
+		std::vector<LTVector> verts(nVerts);
+		for (uint32 i=0; i<nVerts; ++i)
+			*pStream >> verts[i];
+		glw_SkipBytes(pStream, sizeof(LTVector) + sizeof(float));
+		if (nVerts >= 3)
+			cBlock.m_aSkyPortals.push_back(verts);
+	}
 
 	// Occluders (a geometry poly + uint32 id)
 	uint32 nOccluderCount;
@@ -1275,6 +1288,11 @@ bool GLWorld_Load(ILTStream *pStream)
 	fprintf(stderr, "[glw] world render data loaded: %u blocks, %u verts, %u tris, %u worldmodels\n",
 	        (uint32)g_pMainWorld->m_aBlocks.size(), g_nTotalVerts, g_nTotalTris,
 	        (uint32)g_aWorldModels.size());
+
+	uint32 nPortals = 0;
+	for (size_t i=0; i<g_pMainWorld->m_aBlocks.size(); ++i)
+		nPortals += (uint32)g_pMainWorld->m_aBlocks[i].m_aSkyPortals.size();
+	fprintf(stderr, "[glw] %u authored sky portals\n", nPortals);
 
 	// Section census by shader code, main world + world models. Shader 0/6/7
 	// (None/SkyPortal/Occluder) are deliberately skipped at draw time; anything
@@ -2310,6 +2328,42 @@ static bool glw_IsSkyObject(const LTObject *pObj)
 			return true;
 	}
 	return false;
+}
+
+// The rectangle is the union of visible portal projections in NDC. If a
+// level has no authored portals, preserve the pre-existing full sky pass.
+bool GLWorld_GetSkyPortalExtents(const LTVector &pos, const LTVector &right,
+    const LTVector &up, const LTVector &forward, float tanX, float tanY,
+    float &left, float &bottom, float &rightEdge, float &top)
+{
+    static const char *opt = getenv("LT_SKYPORTALS");
+    if (!g_pMainWorld || (opt && opt[0]=='0')) {
+        left=bottom=-1; rightEdge=top=1;
+        return true;
+    }
+    GLSkyBounds bounds;
+    std::vector<GLSkyVertex> vertices, scratch;
+    bool hasPortals=false;
+    for (size_t b=0; b<g_pMainWorld->m_aBlocks.size(); ++b) {
+        const GLWBlock &block=g_pMainWorld->m_aBlocks[b];
+        for (size_t p=0; p<block.m_aSkyPortals.size(); ++p) {
+            hasPortals=true;
+            const std::vector<LTVector> &portal=block.m_aSkyPortals[p];
+            vertices.clear();
+            for (size_t v=0; v<portal.size(); ++v) {
+                LTVector delta=portal[v]-pos;
+                GLSkyVertex c={delta.Dot(right),delta.Dot(up),delta.Dot(forward)};
+                vertices.push_back(c);
+            }
+            GLSkyClipPortal(vertices,scratch,tanX,tanY,bounds);
+            if (bounds.IsFull()) break;
+        }
+        if (bounds.IsFull()) break;
+    }
+    if (!hasPortals) bounds.Full();
+    left=bounds.left; bottom=bounds.bottom;
+    rightEdge=bounds.right; top=bounds.top;
+    return bounds.visible;
 }
 
 void GLWorld_DrawSkyWorldModels()

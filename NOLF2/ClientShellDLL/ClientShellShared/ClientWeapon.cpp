@@ -1485,8 +1485,10 @@ void CClientWeapon::ResetWeaponFilenames()
 	g_pCommonLT->SetObjectFilenames( m_hObject, &createStruct );
 
 	// Always put the weapon in the correct position after we reset the model...
+	// [ARM64] LTVector() leaves x/y/z uninitialised: the offset was stack garbage, on arm64
+	// measured as NaN (the weapon model got a NaN position for a frame).  No offset meant.
 
-	UpdateWeaponPosition( LTVector() );
+	UpdateWeaponPosition( LTVector(0.0f, 0.0f, 0.0f) );
 
 	// Create Player-View attachments..
 	// We do this here since the attachments rely on the model that the character is using
@@ -2292,7 +2294,8 @@ bool CClientWeapon::Activate()
 
 	// do one update of the weapon model position to put
 	// it in the right place
-	UpdateWeaponPosition( LTVector() );
+	// [ARM64] zero offset, not the uninitialised LTVector() (see ResetWeaponFilenames)
+	UpdateWeaponPosition( LTVector(0.0f, 0.0f, 0.0f) );
 
 	// initialize the animations for this model
 	InitAnimations();

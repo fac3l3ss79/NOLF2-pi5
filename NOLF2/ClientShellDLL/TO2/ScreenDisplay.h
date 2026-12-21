@@ -87,6 +87,9 @@ private:
 	LTBOOL							m_bEscape;
 	LTBOOL							m_bHardwareCursor;
 	LTBOOL							m_bVSync;
+#ifdef LT_LINUX_PORT
+	LTBOOL                          m_bFullscreen;
+#endif
 	int								m_nGamma;
 
 	CLTGUICycleCtrl					*m_pResolutionCtrl;		// The resolution control

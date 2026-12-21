@@ -133,7 +133,24 @@ extern "C" int main(int argc, char** argv)
     // NOTE: this is NOT yet driven by the retail config's screenwidth/height
     // (autoexec.cfg asks for 1600x1200) — the console vars aren't loaded until
     // g_pClientMgr->Init() below, which happens after the window exists.
+#ifdef LT_LINUX_PORT
+    // Defaults match the Raspberry Pi launcher. Only a mode explicitly
+    // selected in-game is persisted; the retail Windows config is untouched.
+    int nWinW = 1024, nWinH = 768;
+    bool bFullscreen = false;
+    const bool bSavedVideo = LTMacWin_ReadVideoMode(&nWinW,&nWinH,&bFullscreen);
+    const char *pFull = getenv("LT_FULLSCREEN");
+    const char *pWindow = getenv("LT_WINDOWED");
+    const bool bOverrideMode = (pFull && *pFull) || (pWindow && *pWindow);
+    if (pFull && *pFull)
+        bFullscreen = (pFull[0] != '0');
+    else if (pWindow && *pWindow)
+        bFullscreen = (pWindow[0] == '0');
+    else if (getenv("LT_WINDOW_SIZE"))
+        bFullscreen = false;  // a manual window-size override
+#else
     int nWinW = 1280, nWinH = 960;
+#endif
     {
         const char *pSize = getenv("LT_WINDOW_SIZE");
         int w = 0, h = 0;
@@ -148,12 +165,20 @@ extern "C" int main(int argc, char** argv)
     // LT_WINDOWED=1 gives a normal window back -- which is what the automated
     // runs and frame dumps use. The drawable size flows back to the engine
     // through nr_Init either way, so the camera rect and 2D layout follow.
+#ifndef LT_LINUX_PORT
     bool bFullscreen = (getenv("LT_WINDOWED") == NULL);
+#endif
 
     fprintf(stderr, "[mac] LTMacWin_Create %dx%d (points)%s...\n",
             nWinW, nWinH, bFullscreen ? " FULLSCREEN" : "");
     if (!LTMacWin_Create("Lithtech (NOLF2)", nWinW, nWinH, bFullscreen))
         return 1;
+#ifdef LT_LINUX_PORT
+    // LT_FULLSCREEN=1 retains the original desktop-fullscreen override.
+    // Without an override, restore a previously selected fullscreen mode.
+    if (bSavedVideo && !bOverrideMode && !getenv("LT_WINDOW_SIZE") && bFullscreen)
+        LTMacWin_ApplyDisplayMode(nWinW,nWinH,true);
+#endif
 
     // --- Engine startup (mirrors Win32 RunClientApp + StartClient). ---
 

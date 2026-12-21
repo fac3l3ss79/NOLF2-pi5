@@ -44,6 +44,12 @@
 #include "LTEulerAngles.h"
 #include "DoomsDayPieceFX.h"
 
+#ifdef LT_LINUX_PORT
+#include <cmath>
+#include <cstdlib>
+#include <cstdio>
+#endif
+
 CPlayerMgr* g_pPlayerMgr = NULL;
 
 #define MAX_SHAKE_AMOUNT		10.0f
@@ -1959,7 +1965,40 @@ void CPlayerMgr::TurnOnAlternativeCamera(uint8 nCamType, float fFovX, float fFov
 {
 	g_pInterfaceMgr->SetLetterBox((nCamType == CT_CINEMATIC));
 
-	SetCameraFOV( DEG2RAD(fFovX), DEG2RAD(fFovY) ); 
+	// Keep the scripted vertical angle and the original 4:3 framing.
+	// Only the horizontal projection expands on a wider viewport.  Scaling
+	// the tangent (not the angle) preserves the 4:3 image proportions.
+	float fCameraFovX = DEG2RAD(fFovX);
+	const float fCameraFovY = DEG2RAD(fFovY);
+#ifdef LT_LINUX_PORT
+	if (nCamType == CT_CINEMATIC)
+	{
+		static const char *pHorPlus = std::getenv("LT_CINEMA_HORPLUS");
+		const bool bHorPlus = !pHorPlus || std::atoi(pHorPlus) != 0;
+		uint32 dwWidth = 0, dwHeight = 0;
+		g_pLTClient->GetSurfaceDims(g_pLTClient->GetScreenSurface(), &dwWidth, &dwHeight);
+		if (bHorPlus && dwWidth > 0 && dwHeight > 0 &&
+		    fFovX > 0.0f && fFovX < 179.0f)
+		{
+			const float fAspectScale = (float)dwWidth / (float)dwHeight * 0.75f;
+			if (fAspectScale > 1.0f)
+				fCameraFovX = 2.0f * (float)std::atan(
+					std::tan(fCameraFovX * 0.5f) * fAspectScale);
+		}
+		static uint32 s_nLastWidth = 0, s_nLastHeight = 0;
+		if (!m_bUsingExternalCamera || dwWidth != s_nLastWidth || dwHeight != s_nLastHeight)
+		{
+			std::fprintf(stderr,
+				"[cinema] %ux%u Hor+ %s: scripted %.2f x %.2f -> %.2f x %.2f deg\n",
+				dwWidth, dwHeight, bHorPlus ? "on" : "off",
+				fFovX, fFovY, RAD2DEG(fCameraFovX), RAD2DEG(fCameraFovY));
+			s_nLastWidth = dwWidth;
+			s_nLastHeight = dwHeight;
+		}
+	}
+#endif
+
+	SetCameraFOV(fCameraFovX, fCameraFovY);
 
 	if (!m_bUsingExternalCamera)
 	{
@@ -1968,6 +2007,11 @@ void CPlayerMgr::TurnOnAlternativeCamera(uint8 nCamType, float fFovX, float fFov
 		// Make sure we clear whatever was on the screen before
 		// we switch to this camera...
 		HandleZoomChange( LTTRUE );
+#ifdef LT_LINUX_PORT
+		// Zoom reset can replace the FOV on the first frame of a cutscene.
+		if (nCamType == CT_CINEMATIC)
+			SetCameraFOV(fCameraFovX, fCameraFovY);
+#endif
 
 		g_pInterfaceMgr->ClosePopup();
 

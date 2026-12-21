@@ -33,8 +33,8 @@ if [[ ! -f engine.rez ]]; then
         if [[ ${item,,} == engine.rez ]] && [[ -f $item ]]; then args+=(-rez "$item"); break; fi
     done
 fi
-# Modest default window for Pi 5. Set LT_FULLSCREEN=1 to request fullscreen.
-export LT_WINDOW_SIZE=${LT_WINDOW_SIZE:-1024x768}
-if [[ ${LT_FULLSCREEN:-0} == 1 ]]; then unset LT_WINDOWED; else export LT_WINDOWED=1; fi
+# The SDL engine defaults to 1024x768 windowed, or its saved in-game mode.
+# Explicit LT_FULLSCREEN / LT_WINDOWED / LT_WINDOW_SIZE override that preference.
+# Do not inject default overrides here, or the game's saved mode is ignored.
 export LT_FALLBACK_FONT=${LT_FALLBACK_FONT:-/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf}
 exec "$engine" "${args[@]}" "$@"

@@ -123,6 +123,27 @@ int nr_Init(struct RenderStructInit *pInit)
 	// a variable that does not exist is silently dropped. See gl_convar.cpp.
 	GLConVar_Create(g_pGLStruct);
 	GLConVar_Read(g_pGLStruct);
+#ifdef LT_LINUX_PORT
+	// Publish actual SDL state so the client shell can drive the display menu.
+	// VSync is also applied when the original game issues RestartRender.
+	pInit->m_Mode.m_BitDepth = 32;
+	if (g_pGLStruct && g_pGLStruct->RunConsoleString)
+	{
+		char modeCmd[64];
+		const int full = LTMacWin_IsFullscreen() ? 1 : 0;
+		snprintf(modeCmd,sizeof(modeCmd),"LinuxFullscreen %d",full);
+		g_pGLStruct->RunConsoleString(modeCmd);
+		snprintf(modeCmd,sizeof(modeCmd),"LinuxFullscreenApplied %d",full);
+		g_pGLStruct->RunConsoleString(modeCmd);
+		snprintf(modeCmd,sizeof(modeCmd),"Windowed %d",!full);
+		g_pGLStruct->RunConsoleString(modeCmd);
+		HLTPARAM vs = g_pGLStruct->GetParameter("VSyncOnFlip");
+		bool enabled = !vs || g_pGLStruct->GetParameterValueFloat(vs)!=0.0f;
+		const int actual = LTMacWin_SetVSync(enabled) ? 1 : 0;
+		snprintf(modeCmd,sizeof(modeCmd),"VSyncOnFlip %d",actual);
+		g_pGLStruct->RunConsoleString(modeCmd);
+	}
+#endif
 
 	// LT_GL_INFO=1 — version/renderer plus the fixed-function limits and the
 	// texture-env extensions. Which combiner ops exist decides how the authored
@@ -492,7 +513,37 @@ int nr_RenderScene(struct SceneDesc *pScene)
 		glMatrixMode(GL_MODELVIEW);
 		glLoadMatrixf(aSkyView);
 
-		GLWorld_DrawSkyWorldModels();
+		// Limit the sky pass to the union of the level's visible sky portals.
+		// Keep the main viewport/projection unchanged (cropping, not stretching).
+		float skyL, skyB, skyR, skyT;
+		if (GLWorld_GetSkyPortalExtents(vPos, vR, vU, vF,
+		        fRight/fZNear, fTop/fZNear, skyL, skyB, skyR, skyT))
+		{
+			int l = (int)floorf((skyL+1)*0.5f*nVpW)-1;
+			int b = (int)floorf((skyB+1)*0.5f*nVpH)-1;
+			int r = (int)ceilf ((skyR+1)*0.5f*nVpW)+1;
+			int t = (int)ceilf ((skyT+1)*0.5f*nVpH)+1;
+			if (l<0) l=0;
+			if (b<0) b=0;
+			if (r>nVpW) r=nVpW;
+			if (t>nVpH) t=nVpH;
+			l+=nVpX; r+=nVpX; b+=nVpY; t+=nVpY;
+			// Respect an existing scissor and restore it for world/HUD passes.
+			if (glIsEnabled(GL_SCISSOR_TEST)) {
+				GLint old[4]; glGetIntegerv(GL_SCISSOR_BOX,old);
+				if (l<old[0]) l=old[0];
+				if (b<old[1]) b=old[1];
+				if (r>old[0]+old[2]) r=old[0]+old[2];
+				if (t>old[1]+old[3]) t=old[1]+old[3];
+			}
+			if (r>l && t>b) {
+				glPushAttrib(GL_SCISSOR_BIT);
+				glEnable(GL_SCISSOR_TEST);
+				glScissor(l,b,r-l,t-b);
+				GLWorld_DrawSkyWorldModels();
+				glPopAttrib();
+			}
+		}
 	}
 
 	// --- Main scene matrices ---
@@ -1273,7 +1324,22 @@ void rdll_RenderDLLSetup(RenderStruct *pStruct)
 
 RMode* rdll_GetSupportedModes()
 {
-#ifdef LT_MACOS
+#if defined(LT_LINUX_PORT)
+    int widths[96], heights[96];
+    const int count=LTMacWin_GetDisplayModes(widths,heights,96);
+    RMode *head=LTNULL;
+    for(int i=count-1;i>=0;--i) {
+        RMode *mode;
+        LT_MEM_TRACK_ALLOC(mode = new RMode, LT_MEM_TYPE_RENDERER);
+        if(!mode) break;
+        LTStrCpy(mode->m_Description,"OpenGL (SDL2/Linux)",sizeof(mode->m_Description));
+        LTStrCpy(mode->m_InternalName,"OpenGL",sizeof(mode->m_InternalName));
+        mode->m_Width=widths[i]; mode->m_Height=heights[i];
+        mode->m_BitDepth=32; mode->m_bHWTnL=true;
+        mode->m_pNext=head; head=mode;
+    }
+    return head;
+#elif defined(LT_MACOS)
 	// The game's display screen (CScreenDisplay::GetRendererData) only ACCEPTS
 	// modes that are >= 640x480, exactly 32bpp and exactly 4:3
 	// (m_Width == m_Height * 4 / 3). Anything else it silently drops, and if

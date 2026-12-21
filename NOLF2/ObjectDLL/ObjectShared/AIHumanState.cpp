@@ -6311,7 +6311,11 @@ void CAIHumanStateAttackFromCover::Update()
 
 				// If cover is behind AI, run backwards.
 
-				if( vPathDir.Dot( GetAI()->GetForwardVector() ) < 0.f )
+				// [macOS] "!(>= 0)" rather than "< 0": a first waypoint at the AI's own X/Z gives a NaN
+				// direction.  The retail x87 compare (OBJECT.LTO 0x10138e6f, fcomps 0 + test ah,1) takes
+				// NaN < 0 as true and the AI backs up to its cover, firing; on arm64 it was false and it
+				// turned round and ran.
+				if( !( vPathDir.Dot( GetAI()->GetForwardVector() ) >= 0.f ) )
 				{
 					m_pStrategyFollowPath->SetMovement( kAP_BackUp );
 				}

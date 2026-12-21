@@ -25,6 +25,16 @@ bool  LTMacWin_ShouldClose(void);
 // loop. Without this the shutdown request was simply swallowed.
 void  LTMacWin_RequestClose(void);
 void  LTMacWin_GetSize(int* w, int* h);
+#ifdef LT_LINUX_PORT
+// SDL-only display management. The engine continues to use the real drawable
+// dimensions; no render-to-texture scaling is introduced.
+bool  LTMacWin_IsFullscreen(void);
+int   LTMacWin_GetDisplayModes(int *widths, int *heights, int capacity);
+bool  LTMacWin_ApplyDisplayMode(int width, int height, bool fullscreen);
+bool  LTMacWin_SetVSync(bool enabled);
+bool  LTMacWin_ReadVideoMode(int *width, int *height, bool *fullscreen);
+void  LTMacWin_SaveVideoMode(void);
+#endif
 void* LTMacWin_GetNSWindow(void);     // opaque NSWindow* (for dsi_GetMainWindow)
 void  LTMacWin_SetTitle(const char* pTitle);   // window title (FPS counter etc.)
 

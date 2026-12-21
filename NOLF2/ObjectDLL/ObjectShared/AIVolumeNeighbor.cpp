@@ -165,7 +165,11 @@ LTBOOL AISpatialNeighbor::Init(AISpatialRepresentation* pThis, AISpatialRepresen
 	vThisCenterDir.y = 0;
 	vThisCenterDir.Normalize();
 
-	if ( vThisCenterDir.Dot(m_vConnectionPerpDir) < 0.0f )
+	// [ARM64] "!(>= 0)" rather than "< 0": when the connection lies at the volume's centre (in
+	// X/Z) the direction above is NaN.  The retail x87 compare (OBJECT.LTO 0x10155dff, fcomps 0
+	// + test ah,1) takes NaN < 0 as true and flips the perpendicular; on arm64 it was false and
+	// it was left unflipped (measured: 2 connections in c07s02 at level load).
+	if ( !( vThisCenterDir.Dot(m_vConnectionPerpDir) >= 0.0f ) )
 	{
 		m_vConnectionPerpDir = -m_vConnectionPerpDir;
 	}

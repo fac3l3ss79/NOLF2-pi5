@@ -3282,7 +3282,7 @@ LTBOOL CInterfaceMgr::Draw()
 
 		if (!IsMultiplayerGame())
 		{
-			if (GetGameState() == GS_PLAYING || GetGameState() == GS_POPUP || GetGameState() == GS_MENU)
+			if (GetGameState() == GS_PLAYING || GetGameState() == GS_MENU)
 			{
 				g_pPaused->Render();
 			}
@@ -3303,6 +3303,9 @@ LTBOOL CInterfaceMgr::Draw()
 	if (GetGameState() == GS_POPUP)
 	{
 		m_PopupText.Draw();
+		// The document must not cover the single-player pause caption.
+		if (g_vtDrawInterface.GetFloat() && !IsMultiplayerGame())
+			g_pPaused->Render();
 	}
 
 	//this should be last so it is always on top.

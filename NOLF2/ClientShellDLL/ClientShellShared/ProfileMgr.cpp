@@ -32,6 +32,11 @@ extern CGameClientShell* g_pGameClientShell;
 #include "dinput.h"
 #include <set>
 #include <IO.H>
+#ifdef LT_LINUX_PORT
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#endif
 
 VarTrack	g_vtMouseMinSensitivity;
 VarTrack	g_vtMouseMaxSensitivity;
@@ -1064,15 +1069,42 @@ void CUserProfile::ApplyDisplay()
 		}
 
 
+#ifdef LT_LINUX_PORT
+        // Changing fullscreen need not change width/height. Also allow a
+        // toggle at the current mode if it disappeared from the mode list.
+        const bool bFullscreenChange =
+            GetConsoleInt("LinuxFullscreen",0)!=GetConsoleInt("LinuxFullscreenApplied",0);
+        RMode *pRequested=pMode ? pMode : &currentMode;
+        if (bFullscreenChange || !IsRendererEqual(pRequested,&currentMode))
+        {
+#else
 		if (pMode && !IsRendererEqual(pMode,&currentMode))
 		{
+#endif
 			//switch renderers
 			g_pInterfaceResMgr->DrawMessage(IDS_REINITIALIZING_RENDERER);
+#ifdef LT_LINUX_PORT
+            g_pInterfaceMgr->SetSwitchingRenderModes(LTTRUE);
+            g_pLTClient->SetRenderMode(pRequested);
+            g_pInterfaceMgr->SetSwitchingRenderModes(LTFALSE);
+            // SDL may fall back to desktop fullscreen. Use ACTUAL mode for
+            // the HUD, camera, saved profile and future mode comparisons.
+            RMode actual=currentMode;
+            g_pLTClient->GetRenderMode(&actual);
+            g_pInterfaceMgr->ScreenDimsChanged();
+            HOBJECT hCamera=g_pGameClientShell->GetPlayerMgr()->GetCamera();
+            if(hCamera)
+                g_pLTClient->SetCameraRect(hCamera,LTTRUE,0,0,actual.m_Width,actual.m_Height);
+            m_nScreenWidth=actual.m_Width;
+            m_nScreenHeight=actual.m_Height;
+            m_nScreenDepth=actual.m_BitDepth;
+#else
 			g_pLTClient->SetRenderMode(pMode);
 			g_pInterfaceMgr->ScreenDimsChanged();
 
 			//update the game camera to have the new dimensions
 			g_pLTClient->SetCameraRect(g_pGameClientShell->GetPlayerMgr()->GetCamera(), LTTRUE, 0, 0, pMode->m_Width, pMode->m_Height);
+#endif
 //			if (bRestart)
 //				g_pLTClient->CPrint("CUserProfile::ApplyDisplay() : cancel restart because of mode change");
 			bRestart = false;
@@ -1083,9 +1115,10 @@ void CUserProfile::ApplyDisplay()
 	}
 
 	
-	//make sure to save out these changed settings so that they will be applied next
-	//time we run
+	// Make sure to save out these changed settings for the next run.
+#ifndef LT_LINUX_PORT
 	SaveDisplaySettings();
+#endif
 
 	if (bRestart)
 	{
@@ -1098,6 +1131,11 @@ void CUserProfile::ApplyDisplay()
 		//force this because restarting the renderer may affect the cursor
 		g_pCursorMgr->UseHardwareCursor(m_bHardwareCursor,true);
 	}
+#ifdef LT_LINUX_PORT
+    // Persist the swap interval actually accepted by SDL, including fallback.
+    m_bVSync=(GetConsoleInt("VSyncOnFlip",1)!=0);
+    SaveDisplaySettings();
+#endif
 
 }
 
@@ -1123,6 +1161,9 @@ void CUserProfile::ApplyPerformance(bool bForceDisplay)
 	SetDisplay();
 
 	g_pLTClient->CPrint("CUserProfile::ApplyPerformance(%d) : nOverall = %d",bForceDisplay,nOverall);
+#ifndef LT_LINUX_PORT
+    // The legacy Low/Medium presets force a 4:3 size, even during profile
+    // startup. Linux display size is controlled by the display menu instead.
 	switch (nOverall)
 	{
 	case 0:
@@ -1153,6 +1194,7 @@ void CUserProfile::ApplyPerformance(bool bForceDisplay)
 		break;
 
 	}
+#endif
 	ApplySound();
 
 	if (g_pLTClient->IsConnected())
@@ -1622,8 +1664,23 @@ void CProfileMgr::GetProfileList(StringSet& profileList)
 	{
 		do
 		{
+#ifdef LT_LINUX_PORT
+			// Remove only the final extension. strtok truncates dotted
+			// profile names and can select a different profile for deletion.
+			const std::string name(file.name);
+			const std::string ext(PROFILE_EXT);
+			if (!(file.attrib & _A_SUBDIR) && name.size() > ext.size() &&
+			    name.compare(name.size() - ext.size(), ext.size(), ext) == 0)
+			{
+				const std::string stem = name.substr(0, name.size() - ext.size());
+				if (stem != "." && stem != ".." &&
+				    stem.find_first_of("/\\") == std::string::npos)
+					profileList.insert(stem);
+			}
+#else
 			char *pName = strtok(file.name,".");
 			profileList.insert(pName);
+#endif
 		}
 		while(_findnext(hFile, &file) == 0);
 	}
@@ -1714,6 +1771,37 @@ void CProfileMgr::NewProfile(const std::string& profileName)
 
 void CProfileMgr::DeleteProfile(const std::string& profileName)
 {
+#ifdef LT_LINUX_PORT
+	// Like ButeMgr::Save and _findfirst, use native separators for the
+	// filesystem call. A backslash is an ordinary filename character on Linux.
+	// Refuse paths rather than letting a malformed profile escape its folder.
+	if (profileName.empty() || profileName == "." || profileName == ".." ||
+	    profileName.find_first_of("/\\") != std::string::npos)
+		return;
+
+	std::string fn = GetProfileFile(profileName.c_str());
+	for (char &c : fn)
+		if (c == '\\') c = '/';
+
+	// Do not terminate the active profile or remove its saves if the
+	// profile file itself cannot be deleted.
+	if (std::remove(fn.c_str()) != 0)
+	{
+		std::fprintf(stderr, "[profile] Cannot delete %s: %s\n",
+		             fn.c_str(), std::strerror(errno));
+		return;
+	}
+	const LTBOOL bNeedNew = m_profile.IsInitted() &&
+	                       m_profile.m_sName.compare(profileName) == 0;
+	if (bNeedNew)
+		m_profile.Term();
+
+	if (!g_pClientSaveLoadMgr->DeleteSpecificSaveDir(profileName.c_str()))
+		std::fprintf(stderr, "[profile] Could not remove all saves for %s\n",
+		             profileName.c_str());
+	else
+		std::fprintf(stderr, "[profile] Deleted %s\n", fn.c_str());
+#else
 	LTBOOL bNeedNew = LTFALSE;
 	if (m_profile.IsInitted() && m_profile.m_sName.compare(profileName) == 0)
 	{
@@ -1725,6 +1813,7 @@ void CProfileMgr::DeleteProfile(const std::string& profileName)
 	remove(fn.c_str());
 
 	g_pClientSaveLoadMgr->DeleteSpecificSaveDir( profileName.c_str() );
+#endif
 
 	if (bNeedNew)
 	{

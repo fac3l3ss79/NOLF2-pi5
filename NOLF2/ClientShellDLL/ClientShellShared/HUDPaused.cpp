@@ -22,7 +22,8 @@ CHUDPaused::CHUDPaused()
 
 LTBOOL CHUDPaused::Init()
 {
-	m_fScale = 1.0f;
+	m_fScale = -1.0f;
+	m_fScaleY = -1.0f;
 
 	UpdateLayout();
 
@@ -41,6 +42,8 @@ void CHUDPaused::Term()
 void CHUDPaused::Render()
 {
 	if (!m_Msg.IsVisible()) return;
+	// Popup state does not run UpdatePlayingState().
+	Update();
 	m_Msg.Render();
 }
 
@@ -51,10 +54,8 @@ void CHUDPaused::Show(LTBOOL bShow)
 	if (!bShow)
 		return;
 
-	LTIntPt pos = m_BasePos;
-	pos.y -= m_Msg.GetBaseHeight()/2;
-
-	m_Msg.SetBasePos(pos);
+	Update();
+	UpdatePosition();
 }
 
 void CHUDPaused::UpdateLayout()
@@ -76,14 +77,38 @@ void CHUDPaused::UpdateLayout()
 	m_MsgFormat.fFadeDur  = 0.0f;
 	m_MsgFormat.nWidth  = 640;
 	m_MsgFormat.eJustify = kMsgCenter;
+	// Keep the authored 640x480 anchor, but scale each axis independently.
+	m_MsgFormat.bUseScreenRatios = true;
 
 }
 
 void CHUDPaused::Update()
 {
-	if (m_fScale != g_pInterfaceResMgr->GetXRatio())
+	const float xRatio = g_pInterfaceResMgr->GetXRatio();
+	const float yRatio = g_pInterfaceResMgr->GetYRatio();
+	if (xRatio <= 0.0f || yRatio <= 0.0f)
+		return;
+
+	if (m_fScale != xRatio || m_fScaleY != yRatio)
 	{
-		m_fScale = g_pInterfaceResMgr->GetXRatio();
+		m_fScale = xRatio;
+		m_fScaleY = yRatio;
 		m_Msg.SetScale(m_fScale);
+		UpdatePosition();
 	}
+}
+
+void CHUDPaused::UpdatePosition()
+{
+	const int height = m_Msg.GetBaseHeight();
+	LTIntPt pos = m_BasePos;
+	pos.y -= height / 2;
+
+	// Leave room for the entire caption and its shadow at the screen edge.
+	const int bottom = 480 - height - 4;
+	if (pos.y > bottom)
+		pos.y = bottom;
+	if (pos.y < 0)
+		pos.y = 0;
+	m_Msg.SetBasePos(pos);
 }

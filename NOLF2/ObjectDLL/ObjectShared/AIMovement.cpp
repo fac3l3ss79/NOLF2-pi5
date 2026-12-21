@@ -871,11 +871,18 @@ LTBOOL CAIMovement::UpdateMovementEncoding( EnumAnimMovement eMovementType, LTVe
 		LTVector vOldDirToDest;
 		LTVector vNewDirToDest;
 
+		// [macOS] A direction with no length (the AI at the X/Z of its destination, before or
+		// after this step) normalises to NaN.  The retail x87 compare below (OBJECT.LTO
+		// 0x10119872, fcomps + test ah,1) takes "NaN < 0" as true and ends the move at the
+		// destination; on arm64 it is false, the move went on and *pvNewPos was NaN.
+		bool bNoDirToDest = false;
+
 		if( eMovementType == kAM_Encode_V )
 		{
 			// Get the direction from the old pos to the dest.
 
 			vOldDirToDest = m_vDest - vOldPos;
+			bNoDirToDest = ( vOldDirToDest.MagSqr() == 0.f );
 			vOldDirToDest.Normalize();
 		
 			// Set the new pos to the sum of the old pos, and the 
@@ -887,6 +894,7 @@ LTBOOL CAIMovement::UpdateMovementEncoding( EnumAnimMovement eMovementType, LTVe
 			// See if we'll overshoot our dest.
 
 			vNewDirToDest = m_vDest - *pvNewPos;
+			bNoDirToDest = bNoDirToDest || ( vNewDirToDest.MagSqr() == 0.f );
 			vNewDirToDest.Normalize();
 		}
 		else {
@@ -894,6 +902,7 @@ LTBOOL CAIMovement::UpdateMovementEncoding( EnumAnimMovement eMovementType, LTVe
 
 			vOldDirToDest = m_vDest - vOldPos;
 			vOldDirToDest.y = 0.f;
+			bNoDirToDest = ( vOldDirToDest.MagSqr() == 0.f );
 			vOldDirToDest.Normalize();
 
 			// Get the x and z components of the hint vector.
@@ -912,10 +921,11 @@ LTBOOL CAIMovement::UpdateMovementEncoding( EnumAnimMovement eMovementType, LTVe
 
 			vNewDirToDest = m_vDest - *pvNewPos;
 			vNewDirToDest.y = 0.f;
+			bNoDirToDest = bNoDirToDest || ( vNewDirToDest.MagSqr() == 0.f );
 			vNewDirToDest.Normalize();
 		}
 
-		if( vOldDirToDest.Dot(vNewDirToDest) < 0.f )
+		if( bNoDirToDest || vOldDirToDest.Dot(vNewDirToDest) < 0.f )
 		{
 			Clear();
 			m_eState = eStateDone;

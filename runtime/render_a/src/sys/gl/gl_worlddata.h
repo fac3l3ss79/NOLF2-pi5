@@ -49,6 +49,10 @@ class LTObject;
 // camera matrices already set by the caller.
 void GLWorld_SetSkyObjects(LTObject **ppSkyObjects, int nCount);
 void GLWorld_DrawSkyWorldModels();
+// NDC rectangle of visible authored sky openings; false if none are visible.
+bool GLWorld_GetSkyPortalExtents(const LTVector &pos, const LTVector &right,
+    const LTVector &up, const LTVector &forward, float tanX, float tanY,
+    float &left, float &bottom, float &rightEdge, float &top);
 
 // --- World-surface ENVIRONMENT MAPPING ---
 //

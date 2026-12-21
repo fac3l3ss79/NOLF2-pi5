@@ -1,5 +1,6 @@
 #include <SDL.h>
 #include <cstdio>
+#include <cstdlib>
 #include "ltmacwindow.h"
 #include "macos_input.h"
 
@@ -83,6 +84,133 @@ void LTMacWin_MakeCurrent(){ if(window && context) SDL_GL_MakeCurrent(window,con
 bool LTMacWin_ShouldClose(){ return closing; }
 void LTMacWin_RequestClose(){ closing=true; }
 void LTMacWin_GetSize(int* w,int* h){ int x=0,y=0; if(window) SDL_GL_GetDrawableSize(window,&x,&y); if(w)*w=x; if(h)*h=y; }
+bool LTMacWin_IsFullscreen() {
+    return window && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+static int displayIndex() {
+    int index=window ? SDL_GetWindowDisplayIndex(window) : 0;
+    return index>=0 ? index : 0;
+}
+int LTMacWin_GetDisplayModes(int *widths,int *heights,int capacity) {
+    if (!widths || !heights || capacity<=0) return 0;
+    int count=0;
+    auto add=[&](int w,int h) {
+        if(w<640 || h<480 || count>=capacity) return;
+        for(int i=0;i<count;++i) if(widths[i]==w && heights[i]==h) return;
+        widths[count]=w; heights[count]=h; ++count;
+    };
+    SDL_DisplayMode desktop={};
+    const int display=displayIndex();
+    SDL_GetDesktopDisplayMode(display,&desktop);
+    int w,h; LTMacWin_GetSize(&w,&h);
+    add(w,h); add(desktop.w,desktop.h);
+    // Enumerate real fullscreen modes plus useful windowed sizes. The latter
+    // are not advertised as exclusive fullscreen capabilities.
+    for(int i=0;i<SDL_GetNumDisplayModes(display);++i) {
+        SDL_DisplayMode mode={};
+        if(SDL_GetDisplayMode(display,i,&mode)==0) add(mode.w,mode.h);
+    }
+    const int ladder[][2]={{640,480},{800,600},{960,540},{1024,768},
+        {1152,864},{1280,720},{1280,800},{1280,960},{1366,768},
+        {1440,900},{1600,900},{1600,1200},{1920,1080},{1920,1200},
+        {2560,1440},{2560,1600},{3840,2160}};
+    for(const auto &mode:ladder)
+        if((desktop.w<=0 || mode[0]<=desktop.w) &&
+           (desktop.h<=0 || mode[1]<=desktop.h)) add(mode[0],mode[1]);
+    // Never hand the legacy menu an empty list.
+    if(!count) add(640,480);
+    return count;
+}
+static bool saneMode(int w,int h) { return w>=640 && h>=480 && w<=16384 && h<=16384; }
+bool LTMacWin_ApplyDisplayMode(int w,int h,bool fullscreen) {
+    if(!window || !context || !saneMode(w,h)) return false;
+    const Uint32 oldFlags=SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN_DESKTOP;
+    SDL_DisplayMode oldMode={};
+    SDL_GetWindowDisplayMode(window,&oldMode);
+    int oldW,oldH; SDL_GetWindowSize(window,&oldW,&oldH);
+    int actualW,actualH; LTMacWin_GetSize(&actualW,&actualH);
+    if(fullscreen==LTMacWin_IsFullscreen() && actualW==w && actualH==h)
+        return true;
+    if(oldFlags && SDL_SetWindowFullscreen(window,0)!=0) {
+        fprintf(stderr,"[video] cannot leave fullscreen: %s\n",SDL_GetError());
+        return false;
+    }
+    // The old SDL context/window is retained; the engine rebuilds its
+    // render surfaces and camera/HUD dimensions after this function.
+    SDL_SetWindowSize(window,w,h);
+    int expectedW=w, expectedH=h;
+    if(!fullscreen) {
+        SDL_SetWindowDisplayMode(window,nullptr);
+        SDL_SetWindowPosition(window,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED);
+    } else {
+        const int display=displayIndex();
+        SDL_DisplayMode desktop={}, wanted={}, closest={};
+        SDL_GetDesktopDisplayMode(display,&desktop);
+        wanted.w=w; wanted.h=h;
+        // Exact non-native sizes use exclusive fullscreen where supported.
+        // On Wayland/unsupported modes, keep the desktop fullscreen instead.
+        bool exact=SDL_GetClosestDisplayMode(display,&wanted,&closest) &&
+                   closest.w==w && closest.h==h;
+        bool native=(desktop.w==w && desktop.h==h);
+        bool applied=false;
+        if(exact && !native && SDL_SetWindowDisplayMode(window,&closest)==0)
+            applied=(SDL_SetWindowFullscreen(window,SDL_WINDOW_FULLSCREEN)==0);
+        if(!applied) {
+            SDL_SetWindowDisplayMode(window,nullptr);
+            applied=(SDL_SetWindowFullscreen(window,SDL_WINDOW_FULLSCREEN_DESKTOP)==0);
+            if(desktop.w>0 && desktop.h>0) { expectedW=desktop.w; expectedH=desktop.h; }
+        }
+        if(!applied) {
+            fprintf(stderr,"[video] fullscreen request failed: %s; restoring window\n",SDL_GetError());
+            SDL_SetWindowFullscreen(window,0);
+            SDL_SetWindowSize(window,oldW,oldH);
+            SDL_SetWindowDisplayMode(window,oldMode.w>0 ? &oldMode : nullptr);
+            if(oldFlags) SDL_SetWindowFullscreen(window,oldFlags);
+            return false;
+        }
+    }
+    // Compositors can apply size changes asynchronously. Bound the wait,
+    // don't consume input events, and always report what SDL actually gave us.
+    for(int i=0;i<15;++i) {
+        SDL_PumpEvents();
+        LTMacWin_GetSize(&actualW,&actualH);
+        if(actualW==expectedW && actualH==expectedH) break;
+        SDL_Delay(10);
+    }
+    fprintf(stderr,"[video] requested %dx%d %s; drawable %dx%d %s\n",w,h,
+        fullscreen?"fullscreen":"windowed",actualW,actualH,
+        LTMacWin_IsFullscreen()?"fullscreen":"windowed");
+    return true;
+}
+bool LTMacWin_SetVSync(bool enabled) {
+    if(!window || !context) return false;
+    LTMacWin_MakeCurrent();
+    if(SDL_GL_SetSwapInterval(enabled?1:0)!=0)
+        fprintf(stderr,"[video] swap interval unsupported: %s\n",SDL_GetError());
+    return SDL_GL_GetSwapInterval()!=0;
+}
+bool LTMacWin_ReadVideoMode(int *w,int *h,bool *fullscreen) {
+    if(!w || !h || !fullscreen) return false;
+    FILE *f=fopen("nolf2-linux-video.cfg","r");
+    if(!f) return false;
+    int ww=0, hh=0, full=-1;
+    int n=fscanf(f,"%d %d %d",&ww,&hh,&full);
+    fclose(f);
+    if(n!=3 || !saneMode(ww,hh) || (full!=0 && full!=1)) return false;
+    *w=ww; *h=hh; *fullscreen=(full!=0);
+    return true;
+}
+void LTMacWin_SaveVideoMode() {
+    int w,h; LTMacWin_GetSize(&w,&h);
+    if(!saneMode(w,h)) return;
+    FILE *f=fopen("nolf2-linux-video.cfg.tmp","w");
+    if(!f) { fprintf(stderr,"[video] could not write display preference\n"); return; }
+    bool ok=fprintf(f,"%d %d %d\n",w,h,LTMacWin_IsFullscreen()?1:0)>0;
+    if(fclose(f)!=0) ok=false;
+    if(ok && rename("nolf2-linux-video.cfg.tmp","nolf2-linux-video.cfg")==0) return;
+    remove("nolf2-linux-video.cfg.tmp");
+    fprintf(stderr,"[video] could not save display preference\n");
+}
 void* LTMacWin_GetNSWindow(){ return window; }
 void LTMacWin_SetTitle(const char* title){ if(window) SDL_SetWindowTitle(window,title); }
 void LTMacWin_SetMouseCapture(bool capture){ applyCursor(capture); }

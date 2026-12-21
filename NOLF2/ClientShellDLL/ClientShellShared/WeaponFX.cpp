@@ -343,8 +343,13 @@ LTBOOL CWeaponFX::CreateObject(ILTClient* pClientDE)
 
 		vDir.Normalize();
 
+		// [macOS] "!(>=)" rather than "<" here and for the fire position below: a position AT the
+		// camera normalises a zero vector and fMul is NaN.  The retail x87 compares (CSHELL.DLL
+		// 0x10115d17 and 0x10115e57, fcomp + test ah,1) take NaN < x as true = "cannot see it".
+		// On arm64 it was false, so a shot fired from exactly the camera position got a muzzle
+		// flash and a shell casing here that the Windows build never made.
 		LTFLOAT fMul = vDir.Dot(vF);
-		g_bCanSeeImpactPos = (fMul < g_vtWeaponFXMinImpactDot.GetFloat() ? LTFALSE : LTTRUE);
+		g_bCanSeeImpactPos = (!(fMul >= g_vtWeaponFXMinImpactDot.GetFloat()) ? LTFALSE : LTTRUE);
 
 		// In multiplayer we need to account for impacts that occur around
 		// our camera that we didn't cause (this is also an issue in single
@@ -371,7 +376,7 @@ LTBOOL CWeaponFX::CreateObject(ILTClient* pClientDE)
 		vDir.Normalize();
 
 		fMul = vDir.Dot(vF);
-		g_bCanSeeFirePos = (fMul < g_vtWeaponFXMinFireDot.GetFloat() ? LTFALSE : LTTRUE);
+		g_bCanSeeFirePos = (!(fMul >= g_vtWeaponFXMinFireDot.GetFloat()) ? LTFALSE : LTTRUE);	// [macOS] see above
 	}
 
 

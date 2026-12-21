@@ -135,6 +135,9 @@ CScreenDisplay::CScreenDisplay()
 {
 
 	m_bEscape		=	LTFALSE;
+#ifdef LT_LINUX_PORT
+	m_bFullscreen = LTFALSE;
+#endif
 
     m_pResolutionCtrl   = LTNULL;
 	m_pHardwareCursor	= LTNULL;
@@ -181,6 +184,13 @@ LTBOOL CScreenDisplay::Build()
 	m_pHardwareCursor = AddToggle(IDS_HARDWARE_CURSOR,IDS_HELP_HARDWARE_CURSOR,kGap,&m_bHardwareCursor);
 
 	AddToggle(IDS_VSYNC,IDS_HELP_VSYNC,kGap,&m_bVSync);
+#ifdef LT_LINUX_PORT
+	// Add a normal cycle/toggle using the existing menu control library.
+	static char fullscreenLabel[]="Fullscreen";
+	CLTGUIToggle *pFullscreen=AddToggle(fullscreenLabel,0,kGap,&m_bFullscreen);
+	if (pFullscreen)
+		pFrame->SetSize(nWd,nHt+8+pFullscreen->GetBaseHeight()+GetItemSpacing());
+#endif
 
 
 	m_pGamma = AddSlider(IDS_GAMMA,IDS_HELP_GAMMA,kGap,kWidth,-1,&m_nGamma);
@@ -288,6 +298,10 @@ void CScreenDisplay::GetRendererData()
 {
 	m_rendererData.m_description[0] = '\0';
 	m_rendererData.m_internalName[0] = '\0';
+#ifdef LT_LINUX_PORT
+	m_rendererData.m_resolutionArray.SetSize(0);
+	m_rendererData.m_bHWTnL = true;
+#endif
 
 	// Build the list of render modes
     RMode *pRenderModes=g_pLTClient->GetRenderModes();
@@ -307,6 +321,7 @@ void CScreenDisplay::GetRendererData()
 	{
 		if (pCurrentMode->m_Width >= 640 && pCurrentMode->m_Height >= 480 && pCurrentMode->m_BitDepth == 32)
 		{
+#ifndef LT_LINUX_PORT
 			// disallow non-standard aspect ratios
 			uint32 testWidth = (pCurrentMode->m_Height * 4 / 3);
 			if (pCurrentMode->m_Width != testWidth)
@@ -317,6 +332,7 @@ void CScreenDisplay::GetRendererData()
 				continue;
 			}
 
+#endif
 			//disallow any that aren't hardware TnL
 			if(bHWTnL && !pCurrentMode->m_bHWTnL)
 			{
@@ -400,6 +416,15 @@ RMode CScreenDisplay::GetRendererModeStruct(int nResolutionIndex)
 {
 	// Copy the renderer information from the renderer structure to the temporary RMode structure
 	RMode mode;
+#ifdef LT_LINUX_PORT
+	if (nResolutionIndex<0 || (uint32)nResolutionIndex>=m_rendererData.m_resolutionArray.GetSize())
+	{
+		memset(&mode,0,sizeof(mode));
+		g_pLTClient->GetRenderMode(&mode);
+		mode.m_pNext=LTNULL;
+		return mode;
+	}
+#endif
 	mode.m_bHWTnL = m_rendererData.m_bHWTnL;
 
 	SAFE_STRCPY(mode.m_InternalName, m_rendererData.m_internalName);
@@ -430,6 +455,11 @@ void CScreenDisplay::OnFocus(LTBOOL bFocus)
 
 		m_bHardwareCursor = pProfile->m_bHardwareCursor;
 		m_bVSync = pProfile->m_bVSync;
+#ifdef LT_LINUX_PORT
+		m_bFullscreen = GetConsoleInt("LinuxFullscreenApplied",0)!=0;
+		GetRendererData(); // the list depends on the active SDL display
+		SetupResolutionCtrl();
+#endif
 
 
 		float gamma = pProfile->m_fGamma;
@@ -486,6 +516,9 @@ void CScreenDisplay::OnFocus(LTBOOL bFocus)
 				pProfile->m_nScreenDepth = newMode.m_BitDepth;
 			}
 	
+#ifdef LT_LINUX_PORT
+			WriteConsoleInt("LinuxFullscreen",m_bFullscreen ? 1 : 0);
+#endif
 			pProfile->ApplyDisplay();
 					
 			//display settings can affect performance sttings so update them here...
@@ -507,6 +540,14 @@ void CScreenDisplay::OnFocus(LTBOOL bFocus)
 ScreenDisplayResolution CScreenDisplay::GetCurrentSelectedResolution()
 {
 	int nResolutionIndex=m_pResolutionCtrl->GetSelIndex();
+#ifdef LT_LINUX_PORT
+	if (nResolutionIndex<0 || (uint32)nResolutionIndex>=m_rendererData.m_resolutionArray.GetSize())
+	{
+		RMode mode=GetRendererModeStruct(nResolutionIndex);
+		ScreenDisplayResolution res={mode.m_Width,mode.m_Height,mode.m_BitDepth};
+		return res;
+	}
+#endif
 
 	_ASSERT(nResolutionIndex >= 0);
 	if (nResolutionIndex >= 0)

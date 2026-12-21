@@ -659,8 +659,12 @@ bool i_IntersectSegment(IntersectQuery *pQuery, IntersectInfo *pInfo, WorldTree 
     g_V /= g_LineLen;
     
     // Was it too short?
+    // [macOS] "!(>= 0.5f)": a zero-length segment (From == To) divides by zero above and
+    // testMag is NaN.  The retail x87 compare (Lithtech.exe 0x42b383, fcoms 0.5 + test ah,1)
+    // takes NaN < 0.5 as true and returns false; on arm64 it is false and the test went on
+    // with a NaN direction.
     testMag = g_V.MagSqr();
-    if (testMag < 0.5f || testMag > 2.0f) 
+    if (!(testMag >= 0.5f) || testMag > 2.0f)
 	{
         return false;
     }

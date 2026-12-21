@@ -34,11 +34,13 @@ public:
 	virtual	void		Show(LTBOOL bShow);
 
 protected:
+	void			UpdatePosition();
 	CHUDMessage		m_Msg;
 
     LTIntPt		m_BasePos;
 	MsgCreate	m_MsgFormat;
 	float		m_fScale;
+	float		m_fScaleY;
 
 
 };
